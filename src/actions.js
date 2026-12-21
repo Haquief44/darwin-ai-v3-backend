@@ -549,8 +549,8 @@ export async function countBroadcastAudiences() {
   const res = await pool.query(
     `SELECT
       COUNT(*) FILTER (WHERE status <> 'banned' AND step <> 'banned')::int AS all_cnt,
-      COUNT(*) FILTER (WHERE approved = TRUE AND (expires_at IS NULL OR expires_at > $1) AND status NOT IN ('banned','frozen'))::int AS vip_cnt,
-      COUNT(*) FILTER (WHERE approved = FALSE AND status NOT IN ('banned','frozen'))::int AS pending_cnt,
+      COUNT(*) FILTER (WHERE approved = TRUE AND game_uid ~ '^[0-9]{6}$' AND (expires_at IS NULL OR expires_at > $1) AND status NOT IN ('banned','frozen'))::int AS vip_cnt,
+      COUNT(*) FILTER (WHERE (approved = FALSE OR NOT (game_uid ~ '^[0-9]{6}$')) AND status NOT IN ('banned','frozen'))::int AS pending_cnt,
       COUNT(*) FILTER (WHERE status = 'frozen' OR step = 'frozen' OR (approved = TRUE AND expires_at IS NOT NULL AND expires_at <= $1))::int AS frozen_expired_cnt
      FROM users`,
     [now]
@@ -570,7 +570,7 @@ export async function getBroadcastAudienceRows(audience = "all") {
     return (
       await pool.query(
         `SELECT tg_id FROM users
-         WHERE approved = TRUE AND (expires_at IS NULL OR expires_at > $1) AND status NOT IN ('banned','frozen')`,
+         WHERE approved = TRUE AND game_uid ~ '^[0-9]{6}$' AND (expires_at IS NULL OR expires_at > $1) AND status NOT IN ('banned','frozen')`,
         [now]
       )
     ).rows;
@@ -578,7 +578,7 @@ export async function getBroadcastAudienceRows(audience = "all") {
   if (audience === "pending") {
     return (
       await pool.query(
-        `SELECT tg_id FROM users WHERE approved = FALSE AND status NOT IN ('banned','frozen')`
+        `SELECT tg_id FROM users WHERE (approved = FALSE OR game_uid IS NULL OR NOT (game_uid ~ '^[0-9]{6}$')) AND status NOT IN ('banned','frozen')`
       )
     ).rows;
   }
@@ -672,6 +672,7 @@ export async function runMediaBroadcastAction({
       `UPDATE settings SET announcement_active = TRUE, announcement_title = $1, announcement_message = $2, updated_at = $3 WHERE id = 1`,
       [`${settings.brand_name} ANNOUNCEMENT`, String(draft.text).slice(0, 400), startedAt]
     );
+    invalidateSettingsCache();
   }
 
   await pool.query(

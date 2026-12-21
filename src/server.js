@@ -543,18 +543,21 @@ app.post("/api/me/uid", requireUserAuth, async (req, res) => {
     }
 
     const now = Date.now();
-    const nextStep =
-      profile.step === "start" ||
-      profile.step === "channel_pending" ||
-      profile.step === "uid_pending" ||
-      profile.step === "awaiting_uid" ||
-      profile.step === "reset"
-        ? "awaiting_screenshot"
-        : profile.step;
-    const nextStatus = profile.approved ? req.userRow.status : "awaiting_screenshot";
+    const isAlreadyActive = Boolean(
+      req.userRow.approved &&
+      req.userRow.status !== "banned" &&
+      req.userRow.status !== "frozen" &&
+      (!req.userRow.expires_at || Number(req.userRow.expires_at) > now)
+    );
+    const nextStep = isAlreadyActive ? "approved" : "awaiting_screenshot";
+    const nextStatus = isAlreadyActive
+      ? req.userRow.status === "trial"
+        ? "trial"
+        : "approved"
+      : "awaiting_screenshot";
 
     const { rows } = await pool.query(
-      `UPDATE users SET game_uid = $2, step = $3, status = $4, updated_at = $5
+      `UPDATE users SET game_uid = $2, step = $3, status = $4, reset_reason = '', updated_at = $5
        WHERE tg_id = $1 RETURNING *`,
       [profile.tgId, cleanUid, nextStep, nextStatus, now]
     );

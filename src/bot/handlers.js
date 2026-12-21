@@ -230,6 +230,32 @@ async function sendOwnerAdminsCard({ botToken, chatId, settings }) {
   });
 }
 
+function describeUidIssue(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "Please enter your exact <b>6-digit</b> UID (example: <code>/uid 849201</code>).";
+  if (!/^\d+$/.test(s)) {
+    return "UID must contain <b>numbers only</b> — exact <b>6 digits</b> (example: <code>849201</code>).";
+  }
+  if (s.length < 6) {
+    return `You entered <b>${s.length} digits</b> (too short). Your UID must be an <b>exact 6-digit number</b>.`;
+  }
+  return `You entered <b>${s.length} digits</b> (too long). Your UID must be an <b>exact 6-digit number</b>.`;
+}
+
+async function resolveTargetTgId(arg) {
+  const raw = String(arg || "").trim();
+  if (!raw) return null;
+  if (/^\d{7,15}$/.test(raw)) return Number(raw);
+  if (/^\d{6}$/.test(raw)) {
+    const byUid = await pool.query("SELECT tg_id FROM users WHERE game_uid = $1 LIMIT 1", [raw]);
+    if (byUid.rows.length) return Number(byUid.rows[0].tg_id);
+    return null;
+  }
+  const uname = raw.replace(/^@/, "");
+  const byUser = await pool.query("SELECT tg_id FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1", [uname]);
+  return byUser.rows.length ? Number(byUser.rows[0].tg_id) : null;
+}
+
 function parseCmd(text) {
   const parts = String(text || "").trim().split(/\s+/);
   const cmd = (parts[0] || "").split("@")[0].toLowerCase();
@@ -433,10 +459,11 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
   }
 
   if (!effectiveUid) {
+    const capHint = trimmedCap ? `\n\n${describeUidIssue(trimmedCap)}` : "";
     await tgSafeSend(botToken, "sendMessage", {
       chat_id: chatId,
       text: renderRichHtml(
-        `{{em:warn}} <b>Bind Your Exact 6-Digit UID First!</b>\nSend your 6-digit <b>${escapeHtml(settings.platform_name)}</b> UID first (example: <code>/uid 849201</code>) or put your 6-digit UID in the screenshot caption.`,
+        `{{em:warn}} <b>Bind Your Exact 6-Digit UID First!</b>\nSend your 6-digit <b>${escapeHtml(settings.platform_name)}</b> UID first (example: <code>/uid 849201</code>) or put your 6-digit UID in the screenshot caption.${capHint}`,
         settings
       ),
       parse_mode: "HTML"
@@ -647,6 +674,12 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
 
     const { cmd, args } = parseCmd(text);
 
+    // Clear stale Admin interactive states whenever a slash command is invoked cleanly
+    if (text.startsWith("/") && cmd !== "/cancel") {
+      ownerAddAdminState.delete(Number(from.id));
+      adminBroadcastState.delete(Number(from.id));
+    }
+
     // Admin Commands (Strictly gated by admin_tg_ids — zero backdoors!)
     if (isAdmin) {
       if (cmd === "/admin") {
@@ -671,108 +704,107 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
           await sendOwnerAdminsCard({ botToken, chatId, settings });
           return;
         }
-        if (cmd === "/addadmin" && args[0]) {
-          await addAdminAction({ botToken, appUrl, actorId: from.id, newAdminTgId: Number(args[0]) });
-          await tgSafeSend(botToken, "sendMessage", {
-            chat_id: chatId,
-            text: `👑 Added Co-Admin <code>${escapeHtml(args[0])}</code>.`,
-            parse_mode: "HTML"
-          });
+        try {
+          if (cmd === "/addadmin" && args[0]) {
+            const tid = await resolveTargetTgId(args[0]);
+            if (!tid) throw new Error("Invalid Telegram User ID");
+            await addAdminAction({ botToken, appUrl, actorId: from.id, newAdminTgId: tid });
+            await tgSafeSend(botToken, "sendMessage", {
+              chat_id: chatId,
+              text: `👑 Added Co-Admin <code>${tid}</code>.`,
+              parse_mode: "HTML"
+            });
+            return;
+          }
+          if ((cmd === "/removeadmin" || cmd === "/deladmin") && args[0]) {
+            const tid = await resolveTargetTgId(args[0]);
+            if (!tid) throw new Error("Invalid Telegram User ID");
+            await removeAdminAction({ botToken, actorId: from.id, targetAdminTgId: tid });
+            await tgSafeSend(botToken, "sendMessage", {
+              chat_id: chatId,
+              text: `✅ Removed Co-Admin <code>${tid}</code>.`,
+              parse_mode: "HTML"
+            });
+            return;
+          }
+        } catch (err) {
+          await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚠️ ${err?.message || "Failed"}` });
           return;
         }
-        if ((cmd === "/removeadmin" || cmd === "/deladmin") && args[0]) {
-          await removeAdminAction({ botToken, actorId: from.id, targetAdminTgId: Number(args[0]) });
-          await tgSafeSend(botToken, "sendMessage", {
-            chat_id: chatId,
-            text: `✅ Removed Co-Admin <code>${escapeHtml(args[0])}</code>.`,
-            parse_mode: "HTML"
-          });
+      }
+
+      if (["/approve", "/trial", "/freeze", "/unfreeze", "/ban", "/unban", "/resetuser", "/unbind", "/limit"].includes(cmd)) {
+        if (!args[0]) {
+          await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `Usage: <code>${cmd} &lt;tgId|@username|6digitUID&gt;</code>`, parse_mode: "HTML" });
           return;
         }
-      }
+        try {
+          const targetTgId = await resolveTargetTgId(args[0]);
+          if (!targetTgId) throw new Error(`Member '${args[0]}' not found (pass numeric TG ID)`);
 
-      if (cmd === "/approve" && args[0]) {
-        const argDur = (args[1] || "").trim().toLowerCase();
-        const isHours = argDur.endsWith("h");
-        const isDays = argDur.endsWith("d");
-        const numVal = Number(argDur.replace(/[hd]$/, ""));
-        const prof = await approveUserAction({
-          botToken,
-          appUrl,
-          tgId: Number(args[0]),
-          actorId: from.id,
-          hours: isHours && numVal > 0 ? numVal : undefined,
-          days: !isHours && numVal > 0 ? numVal : isDays && numVal > 0 ? numVal : undefined,
-          planType: "vip"
-        });
-        await tgSafeSend(botToken, "sendMessage", {
-          chat_id: chatId,
-          text: `✅ Approved <code>${prof.tgId}</code> for ${escapeHtml(prof.validityLabel)} (VIP).`,
-          parse_mode: "HTML"
-        });
-        return;
-      }
-
-      if (cmd === "/trial" && args[0]) {
-        const prof = await approveUserAction({
-          botToken,
-          appUrl,
-          tgId: Number(args[0]),
-          actorId: from.id,
-          days: args[1] ? Number(args[1]) : settings.free_trial_days,
-          planType: "free_trial"
-        });
-        await tgSafeSend(botToken, "sendMessage", {
-          chat_id: chatId,
-          text: `🎁 Granted ${prof.daysLeft}d Free Trial to <code>${prof.tgId}</code>.`,
-          parse_mode: "HTML"
-        });
-        return;
-      }
-
-      if (cmd === "/freeze" && args[0]) {
-        await freezeUserAction({ botToken, tgId: Number(args[0]), actorId: from.id, reason: args.slice(1).join(" ") });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `❄️ Frozen ${args[0]}` });
-        return;
-      }
-
-      if (cmd === "/unfreeze" && args[0]) {
-        await unfreezeUserAction({ botToken, appUrl, tgId: Number(args[0]), actorId: from.id });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unfrozen ${args[0]}` });
-        return;
-      }
-
-      if (cmd === "/ban" && args[0]) {
-        await banUserAction({ botToken, tgId: Number(args[0]), actorId: from.id, reason: args.slice(1).join(" ") });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🚫 Banned ${args[0]}` });
-        return;
-      }
-
-      if (cmd === "/unban" && args[0]) {
-        await unbanUserAction({ botToken, appUrl, tgId: Number(args[0]), actorId: from.id });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unbanned ${args[0]}` });
-        return;
-      }
-
-      if (cmd === "/resetuser" && args[0]) {
-        await resetUserAction({ botToken, tgId: Number(args[0]), actorId: from.id, reason: args.slice(1).join(" ") });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔄 Reset user ${args[0]}` });
-        return;
-      }
-
-      if (cmd === "/unbind" && args[0]) {
-        await unbindUidAction({ botToken, tgId: Number(args[0]), actorId: from.id });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔓 Unbound UID for ${args[0]}` });
-        return;
-      }
-
-      if (cmd === "/limit" && args[0] && args[1]) {
-        const val = /^unlim/i.test(args[1]) ? 0 : Number(args[1]);
-        await setUserConfigAction({ tgId: Number(args[0]), actorId: from.id, dailyLimit: val });
-        await tgSafeSend(botToken, "sendMessage", {
-          chat_id: chatId,
-          text: val <= 0 ? `♾ Set Unlimited signals for ${args[0]}` : `⚙️ Set daily limit=${val} for ${args[0]}`
-        });
+          if (cmd === "/approve") {
+            const argDur = (args[1] || "").trim().toLowerCase();
+            const isHours = argDur.endsWith("h");
+            const isDays = argDur.endsWith("d");
+            const numVal = Number(argDur.replace(/[hd]$/, ""));
+            const prof = await approveUserAction({
+              botToken,
+              appUrl,
+              tgId: targetTgId,
+              actorId: from.id,
+              hours: isHours && numVal > 0 ? numVal : undefined,
+              days: !isHours && numVal > 0 ? numVal : isDays && numVal > 0 ? numVal : undefined,
+              planType: "vip"
+            });
+            await tgSafeSend(botToken, "sendMessage", {
+              chat_id: chatId,
+              text: `✅ Approved <code>${prof.tgId}</code> for ${escapeHtml(prof.validityLabel)} (VIP).`,
+              parse_mode: "HTML"
+            });
+          } else if (cmd === "/trial") {
+            const prof = await approveUserAction({
+              botToken,
+              appUrl,
+              tgId: targetTgId,
+              actorId: from.id,
+              days: args[1] ? Number(args[1]) : settings.free_trial_days,
+              planType: "free_trial"
+            });
+            await tgSafeSend(botToken, "sendMessage", {
+              chat_id: chatId,
+              text: `🎁 Granted ${prof.daysLeft}d Free Trial to <code>${prof.tgId}</code>.`,
+              parse_mode: "HTML"
+            });
+          } else if (cmd === "/freeze") {
+            await freezeUserAction({ botToken, tgId: targetTgId, actorId: from.id, reason: args.slice(1).join(" ") });
+            await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `❄️ Frozen ${targetTgId}` });
+          } else if (cmd === "/unfreeze") {
+            await unfreezeUserAction({ botToken, appUrl, tgId: targetTgId, actorId: from.id });
+            await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unfrozen ${targetTgId}` });
+          } else if (cmd === "/ban") {
+            await banUserAction({ botToken, tgId: targetTgId, actorId: from.id, reason: args.slice(1).join(" ") });
+            await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🚫 Banned ${targetTgId}` });
+          } else if (cmd === "/unban") {
+            await unbanUserAction({ botToken, appUrl, tgId: targetTgId, actorId: from.id });
+            await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unbanned ${targetTgId}` });
+          } else if (cmd === "/resetuser") {
+            await resetUserAction({ botToken, tgId: targetTgId, actorId: from.id, reason: args.slice(1).join(" ") });
+            await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔄 Reset user ${targetTgId}` });
+          } else if (cmd === "/unbind") {
+            await unbindUidAction({ botToken, tgId: targetTgId, actorId: from.id });
+            await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔓 Unbound UID for ${targetTgId}` });
+          } else if (cmd === "/limit") {
+            if (!args[1]) throw new Error("Usage: /limit <tgId> <0=unlim|count>");
+            const val = /^unlim/i.test(args[1]) ? 0 : Number(args[1]);
+            await setUserConfigAction({ tgId: targetTgId, actorId: from.id, dailyLimit: val });
+            await tgSafeSend(botToken, "sendMessage", {
+              chat_id: chatId,
+              text: val <= 0 ? `♾ Set Unlimited signals for ${targetTgId}` : `⚙️ Set daily limit=${val} for ${targetTgId}`
+            });
+          }
+        } catch (err) {
+          await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚠️ ${err?.message || "Command failed"}` });
+        }
         return;
       }
 
@@ -888,24 +920,32 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       return;
     }
 
-    // Strict 6-digit UID submission (/uid <6digits> OR plain 6-digit reply while awaiting_uid / uid_pending)
-    const uidCandidate =
-      cmd === "/uid"
-        ? args[0]
-        : userRow.step === "awaiting_uid" || userRow.step === "uid_pending"
-          ? text
-          : null;
-    if (uidCandidate) {
+    // Strict 6-digit UID submission (/uid <6digits> OR any non-command reply while awaiting UID / lacking a valid 6-digit UID)
+    const userProfileNow = computeUserProfile(userRow, settings);
+    const awaitingUidFlow =
+      userRow.step === "awaiting_uid" ||
+      userRow.step === "uid_pending" ||
+      userRow.step === "reset_denied" ||
+      (userRow.channel_verified && !userProfileNow.hasValidUid);
+
+    if (cmd === "/uid" || (awaitingUidFlow && text && !text.startsWith("/"))) {
       if (userRow.status === "banned" || userRow.step === "banned") {
         await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: "🚫 Account suspended." });
         return;
       }
-      const cleanUid = normalizeStrictUid(uidCandidate);
+      const rawUidInput = cmd === "/uid" ? args.join("") : text;
+      const cleanUid = normalizeStrictUid(rawUidInput);
       if (!cleanUid) {
+        if (!userRow.approved && userRow.step !== "uid_pending") {
+          await pool.query("UPDATE users SET step = 'uid_pending', updated_at = $2 WHERE tg_id = $1", [
+            Number(from.id),
+            Date.now()
+          ]);
+        }
         await tgSafeSend(botToken, "sendMessage", {
           chat_id: chatId,
           text: renderRichHtml(
-            `{{em:warn}} <b>Invalid UID Format</b>\nYour <b>${escapeHtml(settings.platform_name)}</b> UID must be an <b>exact 6-digit number</b> (example: <code>/uid 849201</code>).`,
+            `{{em:warn}} <b>Invalid ${escapeHtml(settings.platform_name)} UID</b>\n${describeUidIssue(rawUidInput)}`,
             settings
           ),
           parse_mode: "HTML"
@@ -929,10 +969,41 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         return;
       }
 
-      await pool.query(
-        `UPDATE users SET game_uid = $2, step = CASE WHEN approved = TRUE THEN 'approved' ELSE 'awaiting_screenshot' END, updated_at = $3 WHERE tg_id = $1`,
-        [Number(from.id), cleanUid, Date.now()]
+      const nowMs = Date.now();
+      const updatedUserRes = await pool.query(
+        `UPDATE users
+         SET game_uid = $2,
+             channel_verified = TRUE,
+             reset_reason = '',
+             step = CASE WHEN approved = TRUE THEN 'approved' ELSE 'awaiting_screenshot' END,
+             updated_at = $3
+         WHERE tg_id = $1
+         RETURNING *`,
+        [Number(from.id), cleanUid, nowMs]
       );
+      const updatedUser = updatedUserRes.rows[0];
+      const updatedProf = computeUserProfile(updatedUser, settings);
+
+      if (updatedProf.hasAccess) {
+        const kb = [];
+        if (appUrl && appUrl.startsWith("https://")) {
+          kb.push([{ text: `🚀 Launch ${settings.brand_name} Predictor`, web_app: { url: appUrl } }]);
+        }
+        kb.push([{ text: `🌐 Open ${settings.platform_name}`, url: settings.register_url }]);
+        await tgSafeSend(botToken, "sendMessage", {
+          chat_id: chatId,
+          text: renderRichHtml(
+            `{{em:check}} <b>6-DIGIT UID LOCKED:</b> <code>${escapeHtml(cleanUid)}</code> {{em:crown}}\n` +
+              `━━━━━━━━━━━━━━━━━━━━━\n` +
+              `{{em:green}} Your <b>${escapeHtml(settings.brand_name)} VIP Terminal</b> is now unlocked!\n` +
+              `{{em:clock}} <b>Validity Left:</b> ${escapeHtml(updatedProf.validityLabel)}`,
+            settings
+          ),
+          parse_mode: "HTML",
+          reply_markup: { inline_keyboard: kb }
+        });
+        return;
+      }
 
       if (settings.auto_trial_enabled && !userRow.approved) {
         await approveUserAction({
@@ -1018,7 +1089,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       }
 
       await pool.query(
-        "UPDATE users SET channel_verified = TRUE, step = CASE WHEN approved = TRUE THEN 'approved' ELSE 'uid_pending' END, updated_at = $2 WHERE tg_id = $1",
+        "UPDATE users SET channel_verified = TRUE, step = CASE WHEN approved = TRUE AND game_uid ~ '^[0-9]{6}$' THEN 'approved' ELSE 'uid_pending' END, updated_at = $2 WHERE tg_id = $1",
         [fromId, Date.now()]
       );
       await tgSafeSend(botToken, "sendMessage", {
@@ -1205,10 +1276,14 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         });
         return;
       }
-      const targetRm = Number(data.slice(9));
-      await removeAdminAction({ botToken, actorId: fromId, targetAdminTgId: targetRm });
-      const freshSettings = await getSettings();
-      await sendOwnerAdminsCard({ botToken, chatId, settings: freshSettings });
+      try {
+        const targetRm = Number(data.slice(9));
+        await removeAdminAction({ botToken, actorId: fromId, targetAdminTgId: targetRm });
+        const freshSettings = await getSettings();
+        await sendOwnerAdminsCard({ botToken, chatId, settings: freshSettings });
+      } catch (err) {
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚠️ ${err?.message || "Cannot remove admin"}` });
+      }
       return;
     }
 
