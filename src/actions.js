@@ -1,6 +1,7 @@
 import {
   computeUserProfile,
   getSettings,
+  invalidateSettingsCache,
   isOwnerTgId,
   OWNER_TG_ID,
   pool,
@@ -681,6 +682,7 @@ export async function broadcastAction({ botToken, actorId, title, message, sendT
     `UPDATE settings SET announcement_active = TRUE, announcement_title = $1, announcement_message = $2, updated_at = $3 WHERE id = 1`,
     [title || "DARWIN AI V3 ANNOUNCEMENT", message, Date.now()]
   );
+  invalidateSettingsCache();
 
   if (!sendTelegram || !botToken || !message) {
     await recordAudit(actorId, "broadcast", null, { title, sendTelegram });
