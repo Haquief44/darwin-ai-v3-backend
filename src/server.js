@@ -1,8 +1,15 @@
+import dns from "node:dns";
+import net from "node:net";
 import express from "express";
 import cors from "cors";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+
+dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamily === "function") {
+  net.setDefaultAutoSelectFamily(false);
+}
 import {
   OWNER_TG_ID,
   computeUserProfile,
@@ -28,7 +35,7 @@ import {
   unbanUserAction,
   unfreezeUserAction
 } from "./actions.js";
-import { tgCall } from "./bot/emoji.js";
+import { fetchBinaryIpv4, tgCall } from "./bot/emoji.js";
 import { handleTelegramUpdate } from "./bot/handlers.js";
 import {
   normalizeStrictUid,
@@ -349,11 +356,17 @@ app.get("/api/avatar", async (req, res) => {
           const pick = sizes[Math.min(1, sizes.length - 1)] || sizes[0];
           const info = await tgCall(BOT_TOKEN, "getFile", { file_id: pick.file_id });
           if (info?.file_path) {
-            const imgRes = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.file_path}`);
-            if (imgRes.ok) {
-              res.setHeader("Content-Type", imgRes.headers.get("content-type") || "image/jpeg");
+            const imgRes = await fetchBinaryIpv4(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.file_path}`);
+            if (imgRes.status >= 200 && imgRes.status < 300) {
+              const rawCt = String(imgRes.headers["content-type"] || "");
+              const extCt = info.file_path.endsWith(".png")
+                ? "image/png"
+                : info.file_path.endsWith(".webp")
+                  ? "image/webp"
+                  : "image/jpeg";
+              res.setHeader("Content-Type", rawCt.startsWith("image/") ? rawCt : extCt);
               res.setHeader("Cache-Control", "public, max-age=600");
-              return res.send(Buffer.from(await imgRes.arrayBuffer()));
+              return res.send(imgRes.buffer);
             }
           }
         }
@@ -361,11 +374,12 @@ app.get("/api/avatar", async (req, res) => {
     }
 
     if (claims.photoUrl && String(claims.photoUrl).startsWith("https://")) {
-      const fbRes = await fetch(String(claims.photoUrl));
-      if (fbRes.ok) {
-        res.setHeader("Content-Type", fbRes.headers.get("content-type") || "image/jpeg");
+      const fbRes = await fetchBinaryIpv4(String(claims.photoUrl));
+      if (fbRes.status >= 200 && fbRes.status < 300) {
+        const rawCt = String(fbRes.headers["content-type"] || "");
+        res.setHeader("Content-Type", rawCt.startsWith("image/") ? rawCt : "image/jpeg");
         res.setHeader("Cache-Control", "public, max-age=600");
-        return res.send(Buffer.from(await fbRes.arrayBuffer()));
+        return res.send(fbRes.buffer);
       }
     }
     return res.status(404).end();
