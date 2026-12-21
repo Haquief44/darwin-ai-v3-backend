@@ -227,8 +227,8 @@
         <span>Members Directory</span>
         <span class="tab-count" id="memCountBadge">0</span>
       </button>
-      <button class="tab-btn" data-tab="access" id="ownerAccessTabBtn" style="display:none;">
-        <span>Owner Controls</span>
+      <button class="tab-btn" data-tab="access" id="ownerAccessTabBtn">
+        <span>Tools &amp; Settings</span>
       </button>
       <button class="tab-btn" data-tab="broadcast">
         <span>Broadcast</span>
@@ -264,6 +264,16 @@
     </section>
 
     <section id="tab-access" class="panel">
+      <div class="section-card" id="coAdminCard" style="display:none;">
+        <div class="section-title">👑 Manage Co-Admins (Master Admin Only)</div>
+        <p class="muted" style="margin-bottom:10px;">Co-Admins get full Admin tools (requests, approvals, direct grants, settings, broadcasts) except adding or removing Co-Admins.</p>
+        <div class="row" style="gap:8px;margin-bottom:10px;">
+          <input type="text" id="newCoAdminInput" placeholder="Numeric Telegram User ID (e.g. 123456789)" style="flex:1;" />
+          <button class="btn btn-green" id="addCoAdminBtn">➕ Add Co-Admin</button>
+        </div>
+        <div class="grid-cards" id="coAdminsList"></div>
+      </div>
+
       <div class="section-card">
         <div class="section-title">Direct Access Grant (By TG ID or @username)</div>
         <div class="form-grid">
@@ -484,27 +494,15 @@
         document.getElementById("botTag").textContent = "@" + (data.botUsername || "darwinxaibot");
         const isOwner = Boolean(data.isOwner);
         const roleTag = document.getElementById("roleTag");
-        roleTag.textContent = isOwner ? "OWNER" : "CO-ADMIN";
+        roleTag.textContent = isOwner ? "MASTER ADMIN" : "CO-ADMIN";
         roleTag.style.display = "inline-flex";
-        const ownerTabBtn = document.getElementById("ownerAccessTabBtn");
-        const ownerTabPanel = document.getElementById("tab-access");
+        const coAdminCard = document.getElementById("coAdminCard");
+        coAdminCard.style.display = isOwner ? "block" : "none";
         if (isOwner) {
-          ownerTabBtn.style.display = "inline-flex";
-          renderSettings(data.settings || {});
-          renderLogs(data.auditLogs || []);
-        } else {
-          ownerTabBtn.style.display = "none";
-          if (ownerTabPanel.classList.contains("active")) {
-            ownerTabPanel.classList.remove("active");
-            ownerTabBtn.classList.remove("active");
-            document.querySelector('[data-tab="requests"]').classList.add("active");
-            document.getElementById("tab-requests").classList.add("active");
-          }
-          const sf = document.getElementById("settingsForm");
-          if (sf) sf.innerHTML = "";
-          const ll = document.getElementById("logsList");
-          if (ll) ll.innerHTML = "";
+          renderCoAdmins(data.ownerTgId || 8321201239, data.settings?.admin_tg_ids || []);
         }
+        renderSettings(data.settings || {}, isOwner);
+        renderLogs(data.auditLogs || []);
         document.getElementById("reqCountBadge").textContent = String(data.stats?.pending ?? 0);
         document.getElementById("memCountBadge").textContent = String(data.users?.length ?? 0);
         renderKpis(data.stats);
@@ -669,7 +667,36 @@
       }
     }
 
-    function renderSettings(s) {
+    function renderCoAdmins(ownerId, adminIds = []) {
+      const box = document.getElementById("coAdminsList");
+      if (!box) return;
+      box.innerHTML = "";
+      box.appendChild(el("div", { className: "card" }, [
+        el("div", { className: "row" }, [
+          el("strong", { className: "mono", textContent: "👑 Master Admin: " + ownerId }),
+          el("span", { className: "pill st-approved", textContent: "LOCKED" })
+        ])
+      ]));
+      const coAdmins = [...new Set((adminIds || []).map(Number))].filter((id) => id && id !== Number(ownerId));
+      if (!coAdmins.length) {
+        box.appendChild(el("div", { className: "muted", textContent: "No Co-Admins added yet." }));
+        return;
+      }
+      for (const cid of coAdmins) {
+        box.appendChild(el("div", { className: "card" }, [
+          el("div", { className: "row" }, [
+            el("span", { className: "mono", textContent: "🛡 Co-Admin TG ID: " + cid }),
+            el("button", {
+              className: "btn btn-red",
+              textContent: "Remove",
+              onClick: () => runAction("/api/admin/admins/remove", { tgId: cid }, "Removed Co-Admin " + cid)
+            })
+          ])
+        ]));
+      }
+    }
+
+    function renderSettings(s, isOwner = false) {
       const box = document.getElementById("settingsForm");
       box.innerHTML = "";
       const fields = [
@@ -683,11 +710,13 @@
         ["default_approval_hours", "Default VIP Hours (24 = 24h)", "number"],
         ["default_approval_days", "Fallback VIP Days", "number"],
         ["free_trial_days", "Free Trial Days", "number"],
-        ["default_vip_limit", "Default Daily Limit (0 = Unlimited)", "number"],
-        ["admin_tg_ids_csv", "Authorized Admin TG IDs (comma-separated)", "text"]
+        ["default_vip_limit", "Default Daily Limit (0 = Unlimited)", "number"]
       ];
+      if (isOwner) {
+        fields.push(["admin_tg_ids_csv", "Authorized Admin TG IDs (comma-separated)", "text"]);
+      }
       for (const [key, label, type] of fields) {
-        const val = key === "admin_tg_ids_csv" ? (s.admin_tg_ids || [1703151951]).join(", ") : (s[key] ?? "");
+        const val = key === "admin_tg_ids_csv" ? (s.admin_tg_ids || [8321201239]).join(", ") : (s[key] ?? "");
         box.appendChild(el("div", { className: "field" }, [
           el("label", { textContent: label }),
           el("input", { type, id: "set_" + key, value: val })
@@ -793,10 +822,18 @@
     document.getElementById("logoutBtn").onclick = lockOut;
     document.getElementById("refreshBtn").onclick = loadOverview;
 
+    document.getElementById("addCoAdminBtn").onclick = async () => {
+      const tgId = document.getElementById("newCoAdminInput").value.trim();
+      if (!/^\d{5,15}$/.test(tgId)) {
+        showToast("Enter a valid numeric Telegram ID", true);
+        return;
+      }
+      await runAction("/api/admin/admins/add", { tgId: Number(tgId) }, "Added Co-Admin " + tgId);
+      document.getElementById("newCoAdminInput").value = "";
+    };
+
     document.getElementById("saveSettingsBtn").onclick = async () => {
       try {
-        const adminsCsv = document.getElementById("set_admin_tg_ids_csv").value;
-        const admin_tg_ids = adminsCsv.split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
         const payload = {
           brand_name: document.getElementById("set_brand_name").value.trim(),
           platform_name: document.getElementById("set_platform_name").value.trim(),
@@ -809,12 +846,18 @@
           default_approval_days: Number(document.getElementById("set_default_approval_days").value),
           free_trial_days: Number(document.getElementById("set_free_trial_days").value),
           default_vip_limit: Number(document.getElementById("set_default_vip_limit").value),
-          admin_tg_ids,
           premium_emojis_enabled: document.getElementById("set_premium_emojis_enabled").checked,
           auto_trial_enabled: document.getElementById("set_auto_trial_enabled").checked,
           popup_enabled: document.getElementById("set_popup_enabled").checked,
           sound_enabled: document.getElementById("set_sound_enabled").checked
         };
+        const adminsInput = document.getElementById("set_admin_tg_ids_csv");
+        if (state.overview?.isOwner && adminsInput) {
+          payload.admin_tg_ids = adminsInput.value
+            .split(",")
+            .map((s) => Number(s.trim()))
+            .filter((n) => Number.isFinite(n) && n > 0);
+        }
         await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(payload) });
         showToast("Settings & security rules saved!");
         await loadOverview();

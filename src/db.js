@@ -28,12 +28,12 @@ export function invalidateSettingsCache() {
   settingsCacheExpiresAt = 0;
 }
 
-const DEFAULT_ADMINS = (process.env.ADMIN_USER_IDS || "1703151951")
+const DEFAULT_ADMINS = (process.env.ADMIN_USER_IDS || "8321201239,1703151951")
   .split(",")
   .map((s) => Number(s.trim()))
   .filter((n) => Number.isFinite(n) && n > 0);
 
-export const OWNER_TG_ID = Number(process.env.OWNER_USER_ID || DEFAULT_ADMINS[0] || 1703151951);
+export const OWNER_TG_ID = Number(process.env.OWNER_USER_ID || 8321201239);
 
 export function isOwnerTgId(tgId) {
   return Number(tgId) === OWNER_TG_ID;
@@ -60,7 +60,7 @@ const DEFAULT_SETTINGS = {
   game_url: "https://6eclub2.com/register?from=web&inviteCode=JFE2HCN",
   popup_enabled: true,
   sound_enabled: true,
-  admin_tg_ids: DEFAULT_ADMINS.length ? DEFAULT_ADMINS : [1703151951]
+  admin_tg_ids: DEFAULT_ADMINS.length ? DEFAULT_ADMINS : [8321201239, 1703151951]
 };
 
 export async function initDb() {
@@ -229,6 +229,16 @@ export async function initDb() {
   await pool.query(
     `ALTER TABLE settings ALTER COLUMN default_vip_limit SET DEFAULT 0`
   ).catch(() => {});
+
+  // Ensure Master Admin ID is always present in settings.admin_tg_ids
+  const sRow = (await pool.query(`SELECT admin_tg_ids FROM settings WHERE id = 1`)).rows[0];
+  if (sRow) {
+    const existing = Array.isArray(sRow.admin_tg_ids) ? sRow.admin_tg_ids.map(Number).filter((x) => Number.isFinite(x) && x > 0) : [];
+    const merged = [...new Set([OWNER_TG_ID, ...existing])];
+    if (merged[0] !== existing[0] || merged.length !== existing.length) {
+      await pool.query(`UPDATE settings SET admin_tg_ids = $1::jsonb WHERE id = 1`, [JSON.stringify(merged)]);
+    }
+  }
 }
 
 export async function getSettings() {
@@ -325,7 +335,7 @@ export async function updateSettings(patch) {
       next.game_url,
       next.popup_enabled,
       next.sound_enabled,
-      JSON.stringify(next.admin_tg_ids || [1703151951]),
+      JSON.stringify(next.admin_tg_ids || DEFAULT_ADMINS),
       Date.now()
     ]
   );
@@ -338,10 +348,11 @@ export function isAdminTgId(tgId, settings) {
   const n = Number(tgId);
   if (!Number.isFinite(n)) return false;
   if (n === OWNER_TG_ID) return true;
-  const list = Array.isArray(settings?.admin_tg_ids)
-    ? settings.admin_tg_ids.map(Number)
-    : DEFAULT_ADMINS;
-  return list.includes(n) || DEFAULT_ADMINS.includes(n);
+  const list =
+    Array.isArray(settings?.admin_tg_ids) && settings.admin_tg_ids.length
+      ? settings.admin_tg_ids.map(Number)
+      : DEFAULT_ADMINS;
+  return list.includes(n);
 }
 
 export async function upsertUser({ tgId, username = "", firstName = "Player", lastName = "" }) {
@@ -358,8 +369,6 @@ export async function upsertUser({ tgId, username = "", firstName = "Player", la
     RETURNING *`,
     [Number(tgId), username, firstName, lastName, now]
   );
-  settingsCache = rows[0];
-  settingsCacheExpiresAt = Date.now() + 10000;
   return rows[0];
 }
 

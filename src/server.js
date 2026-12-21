@@ -23,6 +23,7 @@ import {
   upsertUser
 } from "./db.js";
 import {
+  addAdminAction,
   alertLimitEndedForUser,
   approveUserAction,
   banUserAction,
@@ -30,6 +31,7 @@ import {
   extendUserDaysAction,
   freezeUserAction,
   rejectDepositAction,
+  removeAdminAction,
   resetUserAction,
   setUserConfigAction,
   sweepExpiredUsersAndAlert,
@@ -237,7 +239,7 @@ async function requireAdminAuth(req, res, next) {
     const settings = await getSettings();
     const pass = req.headers["x-admin-password"];
     if (ADMIN_PASSWORD && typeof pass === "string" && safeCompareStrings(pass, ADMIN_PASSWORD)) {
-      req.adminActorId = settings.admin_tg_ids?.[0] || 1703151951;
+      req.adminActorId = OWNER_TG_ID;
       req.settings = settings;
       return next();
     }
@@ -248,7 +250,7 @@ async function requireAdminAuth(req, res, next) {
       return res.status(401).json({ ok: false, error: "admin_unauthorized" });
     }
     if (claims.adminPasswordAuth === true) {
-      req.adminActorId = Number(claims.tgId || settings.admin_tg_ids?.[0] || 1703151951);
+      req.adminActorId = Number(claims.tgId || OWNER_TG_ID);
       req.settings = settings;
       return next();
     }
@@ -341,7 +343,7 @@ app.post("/api/auth/session", async (req, res) => {
         userRow,
         reasonType: profile.isExpired ? "expired" : "daily_limit",
         settings
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     const avatarUrl = buildAvatarUrl(profile.tgId, check.user.photoUrl || "", profile.firstName);
@@ -383,13 +385,13 @@ app.get("/api/avatar", async (req, res) => {
           const pick = sizes[Math.min(1, sizes.length - 1)] || sizes[0];
           fileId = pick?.file_id || null;
         }
-      } catch {}
+      } catch { }
 
       if (!fileId) {
         try {
           const chat = await tgCall(BOT_TOKEN, "getChat", { chat_id: Number(claims.tgId) });
           fileId = chat?.photo?.big_file_id || chat?.photo?.small_file_id || null;
-        } catch {}
+        } catch { }
       }
 
       if (fileId) {
@@ -409,7 +411,7 @@ app.get("/api/avatar", async (req, res) => {
               return res.send(imgRes.buffer);
             }
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -422,7 +424,7 @@ app.get("/api/avatar", async (req, res) => {
           res.setHeader("Cache-Control", "public, max-age=300");
           return res.send(fbRes.buffer);
         }
-      } catch {}
+      } catch { }
     }
 
     const ch = String(claims.fn || "D").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "D";
@@ -443,7 +445,7 @@ app.get("/api/me", requireUserAuth, async (req, res) => {
       userRow: req.userRow,
       reasonType: req.profile.isExpired ? "expired" : "daily_limit",
       settings: req.settings
-    }).catch(() => {});
+    }).catch(() => { });
   }
   const avatarUrl = buildAvatarUrl(req.profile.tgId, req.auth?.photoUrl || "", req.profile.firstName);
   res.json({
@@ -498,7 +500,7 @@ app.post("/api/me/usage", requireUserAuth, async (req, res) => {
           userRow: fresh || req.userRow,
           reasonType: freshProfile.isExpired ? "expired" : "daily_limit",
           settings: req.settings
-        }).catch(() => {});
+        }).catch(() => { });
       }
       return res.status(403).json({
         ok: false,
@@ -561,9 +563,16 @@ app.post("/api/me/uid", requireUserAuth, async (req, res) => {
       : "awaiting_screenshot";
 
     const { rows } = await pool.query(
-      `UPDATE users SET game_uid = $2, step = $3, status = $4, reset_reason = '', updated_at = $5
+      `UPDATE users
+       SET game_uid = $2,
+           channel_verified = TRUE,
+           approved = $6,
+           step = $3,
+           status = $4,
+           reset_reason = '',
+           updated_at = $5
        WHERE tg_id = $1 RETURNING *`,
-      [profile.tgId, cleanUid, nextStep, nextStatus, now]
+      [profile.tgId, cleanUid, nextStep, nextStatus, now, isAlreadyActive]
     );
 
     return res.json({
@@ -694,7 +703,7 @@ app.post("/api/admin/login", async (req, res) => {
 
     if (ADMIN_PASSWORD && typeof password === "string" && safeCompareStrings(password, ADMIN_PASSWORD)) {
       adminLoginFailures.delete(ip);
-      const actorId = settings.admin_tg_ids?.[0] || 1703151951;
+      const actorId = OWNER_TG_ID;
       const token = signSessionToken(
         { tgId: actorId, isAdmin: true, adminPasswordAuth: true, jti: crypto.randomUUID() },
         SESSION_SECRET,
@@ -823,21 +832,7 @@ app.get("/api/admin/overview", requireAdminAuth, async (req, res) => {
     );
 
     const isOwner = isOwnerTgId(req.adminActorId);
-    const logsRes = isOwner
-      ? await pool.query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 80`)
-      : { rows: [] };
-
-    const safeSettings = isOwner
-      ? settings
-      : {
-          brand_name: settings.brand_name,
-          platform_name: settings.platform_name,
-          min_deposit: settings.min_deposit,
-          default_approval_days: settings.default_approval_days,
-          default_approval_hours: settings.default_approval_hours ?? 24,
-          free_trial_days: settings.free_trial_days,
-          default_vip_limit: settings.default_vip_limit
-        };
+    const logsRes = await pool.query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 80`);
 
     return res.json({
       ok: true,
@@ -847,14 +842,14 @@ app.get("/api/admin/overview", requireAdminAuth, async (req, res) => {
       isOwner,
       ownerTgId: OWNER_TG_ID,
       stats: statsRow,
-      settings: safeSettings,
+      settings,
       users: usersRes.rows.map((r) => computeUserProfile(r, settings)),
       deposits: depositsRes.rows.map((d) => {
         const userCurrentlyActive = Boolean(
           d.user_approved &&
-            d.user_status !== "banned" &&
-            d.user_status !== "frozen" &&
-            (!d.user_expires_at || Number(d.user_expires_at) > now)
+          d.user_status !== "banned" &&
+          d.user_status !== "frozen" &&
+          (!d.user_expires_at || Number(d.user_expires_at) > now)
         );
         return {
           id: d.id,
@@ -891,7 +886,7 @@ app.get("/api/admin/overview", requireAdminAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/users/grant", requireOwnerAuth, async (req, res) => {
+app.post("/api/admin/users/grant", requireAdminAuth, async (req, res) => {
   try {
     const rawTarget = String(req.body?.target || "").trim();
     if (!rawTarget) return res.status(400).json({ ok: false, error: "target_required" });
@@ -1140,13 +1135,53 @@ app.post("/api/admin/deposits/:id/reject", requireAdminAuth, async (req, res) =>
   }
 });
 
-app.put("/api/admin/settings", requireOwnerAuth, async (req, res) => {
+app.post("/api/admin/admins/add", requireOwnerAuth, async (req, res) => {
+  try {
+    const newId = Number(String(req.body?.tgId || "").trim());
+    if (!Number.isFinite(newId) || newId <= 0) {
+      return res.status(400).json({ ok: false, error: "invalid_telegram_id" });
+    }
+    const adminTgIds = await addAdminAction({
+      botToken: BOT_TOKEN,
+      appUrl: APP_URL,
+      actorId: req.adminActorId,
+      newAdminTgId: newId
+    });
+    return res.json({ ok: true, adminTgIds });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || "add_admin_failed" });
+  }
+});
+
+app.post("/api/admin/admins/remove", requireOwnerAuth, async (req, res) => {
+  try {
+    const targetId = Number(String(req.body?.tgId || "").trim());
+    if (!Number.isFinite(targetId) || targetId <= 0) {
+      return res.status(400).json({ ok: false, error: "invalid_telegram_id" });
+    }
+    const adminTgIds = await removeAdminAction({
+      botToken: BOT_TOKEN,
+      actorId: req.adminActorId,
+      targetAdminTgId: targetId
+    });
+    return res.json({ ok: true, adminTgIds });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || "remove_admin_failed" });
+  }
+});
+
+app.put("/api/admin/settings", requireAdminAuth, async (req, res) => {
   try {
     const patch = { ...(req.body || {}) };
-    if (Array.isArray(patch.admin_tg_ids)) {
-      const cleaned = patch.admin_tg_ids.map(Number).filter((x) => Number.isFinite(x) && x > 0);
-      if (!cleaned.includes(OWNER_TG_ID)) cleaned.unshift(OWNER_TG_ID);
-      patch.admin_tg_ids = [...new Set(cleaned)];
+    if (patch.admin_tg_ids !== undefined) {
+      if (!isOwnerTgId(req.adminActorId)) {
+        return res.status(403).json({ ok: false, error: "only_master_admin_can_manage_coadmins" });
+      }
+      if (Array.isArray(patch.admin_tg_ids)) {
+        const cleaned = patch.admin_tg_ids.map(Number).filter((x) => Number.isFinite(x) && x > 0);
+        if (!cleaned.includes(OWNER_TG_ID)) cleaned.unshift(OWNER_TG_ID);
+        patch.admin_tg_ids = [...new Set(cleaned)];
+      }
     }
     const updated = await updateSettings(patch);
     await recordAudit(req.adminActorId, "update_settings", null, { keys: Object.keys(patch) });
@@ -1189,7 +1224,7 @@ app.post("/api/admin/broadcast/clear", requireAdminAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/channel/check", requireOwnerAuth, async (req, res) => {
+app.post("/api/admin/channel/check", requireAdminAuth, async (req, res) => {
   try {
     const channelId = String(req.body?.channelId || req.settings.channel_id || "").trim();
     if (!channelId) {
@@ -1279,7 +1314,7 @@ async function setupBotTransport() {
         { command: "bcstats", description: "View broadcast campaign statistics (Admin)" },
         { command: "admins", description: "Manage co-admins (Owner only)" }
       ]
-    }).catch(() => {});
+    }).catch(() => { });
 
     if (APP_URL && APP_URL.startsWith("https://")) {
       await tgCall(BOT_TOKEN, "setChatMenuButton", {
@@ -1299,7 +1334,7 @@ async function setupBotTransport() {
       });
       console.log(`Telegram Webhook active: ${SELF_PUBLIC_URL}/api/telegram/webhook/[REDACTED]`);
     } else {
-      await tgCall(BOT_TOKEN, "deleteWebhook", { drop_pending_updates: false }).catch(() => {});
+      await tgCall(BOT_TOKEN, "deleteWebhook", { drop_pending_updates: false }).catch(() => { });
       startPollingLoop();
     }
   } catch (err) {
@@ -1327,9 +1362,9 @@ async function boot() {
   await setupBotTransport();
 
   if (dbReady && BOT_TOKEN) {
-    sweepExpiredUsersAndAlert({ botToken: BOT_TOKEN }).catch(() => {});
+    sweepExpiredUsersAndAlert({ botToken: BOT_TOKEN }).catch(() => { });
     setInterval(() => {
-      sweepExpiredUsersAndAlert({ botToken: BOT_TOKEN }).catch(() => {});
+      sweepExpiredUsersAndAlert({ botToken: BOT_TOKEN }).catch(() => { });
     }, 60 * 1000);
   }
 }

@@ -81,19 +81,19 @@ async function sendAdminConsole({ botToken, chatId, userId, adminUrl, settings }
   await tgSafeSend(botToken, "sendMessage", {
     chat_id: chatId,
     text: renderRichHtml(
-      `{{em:crown}} <b>${escapeHtml(settings.brand_name)} ${isOwner ? "OWNER" : "CO-ADMIN"} CONSOLE</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `👥 Total Members: <b>${st.total}</b>\n` +
-        `{{em:green}} Active Access: <b>${st.active}</b>\n` +
-        `{{em:clock}} Pending Requests: <b>${st.pending}</b>\n` +
-        `{{em:freeze}} Frozen: <b>${st.frozen}</b> | {{em:ban}} Banned: <b>${st.banned}</b>\n\n` +
-        `<b>Quick Commands:</b>\n` +
-        `<code>/approve &lt;tgId&gt; [24h|7d]</code> · <code>/trial &lt;tgId&gt; [days]</code>\n` +
-        `<code>/freeze &lt;tgId&gt; [reason]</code> · <code>/unfreeze &lt;tgId&gt;</code>\n` +
-        `<code>/ban &lt;tgId&gt; [reason]</code> · <code>/unban &lt;tgId&gt;</code>\n` +
-        `<code>/resetuser &lt;tgId&gt;</code> · <code>/unbind &lt;tgId&gt;</code>\n` +
-        `<code>/limit &lt;tgId&gt; &lt;0=unlim&gt;</code> · <code>/bcstats</code>` +
-        ownerCmds,
+      `{{em:crown}} <b>${escapeHtml(settings.brand_name)} ${isOwner ? "MASTER ADMIN" : "CO-ADMIN"} CONSOLE</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `👥 Total Members: <b>${st.total}</b>\n` +
+      `{{em:green}} Active Access: <b>${st.active}</b>\n` +
+      `{{em:clock}} Pending Requests: <b>${st.pending}</b>\n` +
+      `{{em:freeze}} Frozen: <b>${st.frozen}</b> | {{em:ban}} Banned: <b>${st.banned}</b>\n\n` +
+      `<b>Quick Commands:</b>\n` +
+      `<code>/approve &lt;tgId&gt; [24h|7d]</code> · <code>/trial &lt;tgId&gt; [days]</code>\n` +
+      `<code>/freeze &lt;tgId&gt; [reason]</code> · <code>/unfreeze &lt;tgId&gt;</code>\n` +
+      `<code>/ban &lt;tgId&gt; [reason]</code> · <code>/unban &lt;tgId&gt;</code>\n` +
+      `<code>/resetuser &lt;tgId&gt;</code> · <code>/unbind &lt;tgId&gt;</code>\n` +
+      `<code>/limit &lt;tgId&gt; &lt;0=unlim&gt;</code> · <code>/bcstats</code>` +
+      ownerCmds,
       settings
     ),
     parse_mode: "HTML",
@@ -107,11 +107,11 @@ async function sendBroadcastStudioMenu({ botToken, chatId, settings }) {
     chat_id: chatId,
     text: renderRichHtml(
       `{{em:announce}} <b>${escapeHtml(settings.brand_name)} BROADCAST STUDIO</b> {{em:diamond}}\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `Send <b>Videos, Photos, GIFs, or Text</b> with native <b>Telegram Premium Emojis</b> directly inside this chat.\n\n` +
-        `{{em:spark}} <b>Built-in Pack Tags (Optional):</b>\n` +
-        `<code>{{em:crown}}</code> <code>{{em:fire}}</code> <code>{{em:rocket}}</code> <code>{{em:diamond}}</code> <code>{{em:infinity}}</code> <code>{{em:siren}}</code> <code>{{em:brain}}</code> <code>{{em:medal}}</code>\n\n` +
-        `{{em:arrow}} Select your target audience below:`,
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `Send <b>Videos, Photos, GIFs, or Text</b> with native <b>Telegram Premium Emojis</b> directly inside this chat.\n\n` +
+      `{{em:spark}} <b>Built-in Pack Tags (Optional):</b>\n` +
+      `<code>{{em:crown}}</code> <code>{{em:fire}}</code> <code>{{em:rocket}}</code> <code>{{em:diamond}}</code> <code>{{em:infinity}}</code> <code>{{em:siren}}</code> <code>{{em:brain}}</code> <code>{{em:medal}}</code>\n\n` +
+      `{{em:arrow}} Select your target audience below:`,
       settings
     ),
     parse_mode: "HTML",
@@ -141,11 +141,11 @@ async function sendBroadcastPreview({ botToken, chatId, draft, settings }) {
     chat_id: chatId,
     text: renderRichHtml(
       `{{em:search}} <b>BROADCAST PREVIEW READY</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `🎯 <b>Audience:</b> ${escapeHtml(audienceLabel(draft.audience))} (<b>${targets.length}</b> users)\n` +
-        `📦 <b>Media Type:</b> <code>${escapeHtml(String(draft.mediaType || "text").toUpperCase())}</code>\n` +
-        `📌 <b>Pin to Web App Banner:</b> ${draft.pinBanner ? "ON" : "OFF"}\n\n` +
-        `Tap <b>Send Now</b> to dispatch or replace your media/message:`,
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `🎯 <b>Audience:</b> ${escapeHtml(audienceLabel(draft.audience))} (<b>${targets.length}</b> users)\n` +
+      `📦 <b>Media Type:</b> <code>${escapeHtml(String(draft.mediaType || "text").toUpperCase())}</code>\n` +
+      `📌 <b>Pin to Web App Banner:</b> ${draft.pinBanner ? "ON" : "OFF"}\n\n` +
+      `Tap <b>Send Now</b> to dispatch or replace your media/message:`,
       settings
     ),
     parse_mode: "HTML",
@@ -180,13 +180,13 @@ async function sendBroadcastStatsCard({ botToken, chatId, settings }) {
     chat_id: chatId,
     text: renderRichHtml(
       `{{em:chart}} <b>BROADCAST ANALYTICS &amp; STATS</b> {{em:diamond}}\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `{{em:announce}} <b>Total Campaigns:</b> ${agg.campaigns}\n` +
-        `🎬 Video: <b>${agg.video_campaigns}</b> · 🖼 Photo: <b>${agg.photo_campaigns}</b> · 💬 Text: <b>${agg.text_campaigns}</b>\n\n` +
-        `{{em:check}} <b>Delivered:</b> ${agg.total_sent} / ${agg.total_targets} (<b>${rate}%</b>)\n` +
-        `{{em:ban}} <b>Blocked / Deactivated:</b> ${agg.total_blocked}\n` +
-        `{{em:warn}} <b>Other Errors:</b> ${agg.total_failed}\n\n` +
-        `<b>Recent Campaigns:</b>\n${lines.length ? lines.join("\n") : "<i>No broadcasts dispatched yet.</i>"}`,
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `{{em:announce}} <b>Total Campaigns:</b> ${agg.campaigns}\n` +
+      `🎬 Video: <b>${agg.video_campaigns}</b> · 🖼 Photo: <b>${agg.photo_campaigns}</b> · 💬 Text: <b>${agg.text_campaigns}</b>\n\n` +
+      `{{em:check}} <b>Delivered:</b> ${agg.total_sent} / ${agg.total_targets} (<b>${rate}%</b>)\n` +
+      `{{em:ban}} <b>Blocked / Deactivated:</b> ${agg.total_blocked}\n` +
+      `{{em:warn}} <b>Other Errors:</b> ${agg.total_failed}\n\n` +
+      `<b>Recent Campaigns:</b>\n${lines.length ? lines.join("\n") : "<i>No broadcasts dispatched yet.</i>"}`,
       settings
     ),
     parse_mode: "HTML",
@@ -216,13 +216,13 @@ async function sendOwnerAdminsCard({ botToken, chatId, settings }) {
     chat_id: chatId,
     text: renderRichHtml(
       `{{em:crown}} <b>OWNER ADMIN ACCESS MANAGER</b> {{em:shield}}\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `👑 <b>Owner (Locked):</b> <code>${OWNER_TG_ID}</code>\n` +
-        `🛡 <b>Co-Admins (${coAdmins.length}):</b>\n` +
-        (coAdmins.length
-          ? coAdmins.map((id) => `• <code>${id}</code>`).join("\n")
-          : "<i>No extra co-admins added yet.</i>") +
-        `\n\n<b>Commands:</b> <code>/addadmin &lt;tgId&gt;</code> · <code>/removeadmin &lt;tgId&gt;</code>`,
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `👑 <b>Owner (Locked):</b> <code>${OWNER_TG_ID}</code>\n` +
+      `🛡 <b>Co-Admins (${coAdmins.length}):</b>\n` +
+      (coAdmins.length
+        ? coAdmins.map((id) => `• <code>${id}</code>`).join("\n")
+        : "<i>No extra co-admins added yet.</i>") +
+      `\n\n<b>Commands:</b> <code>/addadmin &lt;tgId&gt;</code> · <code>/removeadmin &lt;tgId&gt;</code>`,
       settings
     ),
     parse_mode: "HTML",
@@ -323,13 +323,13 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
       chat_id: chatId,
       text: renderRichHtml(
         `{{em:crown}} <b>${escapeHtml(settings.brand_name)} — VIP TERMINAL ACTIVE</b> {{em:diamond}}\n` +
-          `━━━━━━━━━━━━━━━━━━━━━\n` +
-          `{{em:green}} <b>Membership:</b> ${profile.planType === "free_trial" ? "1-Month Free Trial" : "VIP Member"}\n` +
-          `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(profile.gameUid || "LINKED")}</code>\n` +
-          `{{em:clock}} <b>Validity Left:</b> ${escapeHtml(profile.validityLabel)}\n` +
-          `{{em:infinity}} <b>Signals Quota:</b> <b>${limitLabel}</b>\n\n` +
-          `{{em:brain}} <i>1,080-Check Matrix &amp; Anti-Zigzag Defense Shield online.</i>\n` +
-          `{{em:rocket}} Tap below to launch your private ${escapeHtml(settings.platform_name)} predictor:`,
+        `━━━━━━━━━━━━━━━━━━━━━\n` +
+        `{{em:green}} <b>Membership:</b> ${profile.planType === "free_trial" ? "1-Month Free Trial" : "VIP Member"}\n` +
+        `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(profile.gameUid || "LINKED")}</code>\n` +
+        `{{em:clock}} <b>Validity Left:</b> ${escapeHtml(profile.validityLabel)}\n` +
+        `{{em:infinity}} <b>Signals Quota:</b> <b>${limitLabel}</b>\n\n` +
+        `{{em:brain}} <i>1,080-Check Matrix &amp; Anti-Zigzag Defense Shield online.</i>\n` +
+        `{{em:rocket}} Tap below to launch your private ${escapeHtml(settings.platform_name)} predictor:`,
         settings
       ),
       parse_mode: "HTML",
@@ -343,9 +343,9 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
       chat_id: chatId,
       text: renderRichHtml(
         `{{em:clock}} <b>VIP ACCESS EXPIRED</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━\n` +
-          `Your <b>${escapeHtml(settings.brand_name)}</b> validity window has ended.\n\n` +
-          `{{em:money}} Complete a qualifying deposit (<b>Min ₹${settings.min_deposit}</b>) on <b>${escapeHtml(settings.platform_name)}</b> and drop your screenshot right here to restore <b>∞ Unlimited Signals</b>.`,
+        `━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Your <b>${escapeHtml(settings.brand_name)}</b> validity window has ended.\n\n` +
+        `{{em:money}} Complete a qualifying deposit (<b>Min ₹${settings.min_deposit}</b>) on <b>${escapeHtml(settings.platform_name)}</b> and drop your screenshot right here to restore <b>∞ Unlimited Signals</b>.`,
         settings
       ),
       parse_mode: "HTML",
@@ -401,11 +401,11 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
       chat_id: chatId,
       text: renderRichHtml(
         `{{em:step3}} <b>STEP 3 OF 3 — DEPOSIT &amp; ACTIVATION</b> {{em:crown}}\n` +
-          `━━━━━━━━━━━━━━━━━━━━━\n` +
-          `{{em:link}} <b>Bound UID:</b> <code>${escapeHtml(userRow.game_uid)}</code> (${escapeHtml(settings.platform_name)})\n` +
-          `{{em:clock}} <b>Account Status:</b> <code>${escapeHtml(String(userRow.status || "pending").toUpperCase())}</code>\n\n` +
-          `{{em:money}} Upload a clear deposit screenshot (<b>Min ₹${settings.min_deposit}</b>) directly in this chat.\n` +
-          `{{em:infinity}} Admin verification unlocks <b>Unlimited Signals</b> (${settings.default_approval_hours || 24}h VIP / ${settings.free_trial_days}d Trial).`,
+        `━━━━━━━━━━━━━━━━━━━━━\n` +
+        `{{em:link}} <b>Bound UID:</b> <code>${escapeHtml(userRow.game_uid)}</code> (${escapeHtml(settings.platform_name)})\n` +
+        `{{em:clock}} <b>Account Status:</b> <code>${escapeHtml(String(userRow.status || "pending").toUpperCase())}</code>\n\n` +
+        `{{em:money}} Upload a clear deposit screenshot (<b>Min ₹${settings.min_deposit}</b>) directly in this chat.\n` +
+        `{{em:infinity}} Admin verification unlocks <b>Unlimited Signals</b> (${settings.default_approval_hours || 24}h VIP / ${settings.free_trial_days}d Trial).`,
         settings
       ),
       parse_mode: "HTML",
@@ -424,11 +424,11 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
     chat_id: chatId,
     text: renderRichHtml(
       `{{em:fire}} <b>WELCOME TO ${escapeHtml(settings.brand_name)} × ${escapeHtml(settings.platform_name)}</b> {{em:diamond}}\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `{{em:step1}} <b>STEP 1 OF 3 — JOIN OFFICIAL CHANNEL</b> {{em:bell}}\n\n` +
-        `{{em:shield}} Private access to the <b>${escapeHtml(settings.brand_name)} AI Predictor</b> (<i>1,080-Check Engine + Anti-Zigzag Defense + ∞ Unlimited Signals</i>) is reserved for community members.\n\n` +
-        `{{em:arrow}} <b>1.</b> Tap <b>Join Official Channel</b> below\n` +
-        `{{em:arrow}} <b>2.</b> Return here &amp; tap <b>I Joined — Unlock Step 2</b>`,
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `{{em:step1}} <b>STEP 1 OF 3 — JOIN OFFICIAL CHANNEL</b> {{em:bell}}\n\n` +
+      `{{em:shield}} Private access to the <b>${escapeHtml(settings.brand_name)} AI Predictor</b> (<i>1,080-Check Engine + Anti-Zigzag Defense + ∞ Unlimited Signals</i>) is reserved for community members.\n\n` +
+      `{{em:arrow}} <b>1.</b> Tap <b>Join Official Channel</b> below\n` +
+      `{{em:arrow}} <b>2.</b> Return here &amp; tap <b>I Joined — Unlock Step 2</b>`,
       settings
     ),
     parse_mode: "HTML",
@@ -520,11 +520,11 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
     chat_id: chatId,
     text: renderRichHtml(
       `{{em:clock}} <b>DEPOSIT IN PRIORITY QUEUE</b> {{em:medal}}\n` +
-        `━━━━━━━━━━━━━━━━━━━━━\n` +
-        `{{em:id}} <b>Request ID:</b> <code>${escapeHtml(reqCode)}</code>\n` +
-        `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(effectiveUid || "PENDING — send 6-digit /uid")}</code>\n` +
-        `{{em:money}} <b>Platform:</b> ${escapeHtml(settings.platform_name)} (Min ₹${settings.min_deposit})\n\n` +
-        `{{em:shield}} Your proof is live with Administration. Approval activates <b>∞ Unlimited Signals</b> automatically.`,
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `{{em:id}} <b>Request ID:</b> <code>${escapeHtml(reqCode)}</code>\n` +
+      `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(effectiveUid || "PENDING — send 6-digit /uid")}</code>\n` +
+      `{{em:money}} <b>Platform:</b> ${escapeHtml(settings.platform_name)} (Min ₹${settings.min_deposit})\n\n` +
+      `{{em:shield}} Your proof is live with Administration. Approval activates <b>∞ Unlimited Signals</b> automatically.`,
       settings
     ),
     parse_mode: "HTML"
@@ -533,11 +533,11 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
   // Notify admins cleanly
   const adminCaption = renderRichHtml(
     `{{em:bell}} <b>NEW DEPOSIT REVIEW (${escapeHtml(reqCode)})</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `{{em:user}} <b>User:</b> ${escapeHtml(userRow.first_name)} ${userRow.username ? `(@${escapeHtml(userRow.username)})` : ""}\n` +
-      `{{em:id}} <b>TG ID:</b> <code>${userRow.tg_id}</code>\n` +
-      `🎮 <b>Game UID:</b> <code>${escapeHtml(effectiveUid || "NOT SET")}</code>\n` +
-      `{{em:money}} <b>Min Deposit:</b> ₹${settings.min_deposit} | ${escapeHtml(settings.platform_name)}`,
+    `━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `{{em:user}} <b>User:</b> ${escapeHtml(userRow.first_name)} ${userRow.username ? `(@${escapeHtml(userRow.username)})` : ""}\n` +
+    `{{em:id}} <b>TG ID:</b> <code>${userRow.tg_id}</code>\n` +
+    `🎮 <b>Game UID:</b> <code>${escapeHtml(effectiveUid || "NOT SET")}</code>\n` +
+    `{{em:money}} <b>Min Deposit:</b> ₹${settings.min_deposit} | ${escapeHtml(settings.platform_name)}`,
     settings
   );
 
@@ -578,7 +578,7 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
           parse_mode: "HTML",
           reply_markup: adminMarkup
         });
-      } catch {}
+      } catch { }
     }
   }
 }
@@ -838,13 +838,6 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       }
 
       if (cmd === "/days" || cmd === "/setchannel" || cmd === "/setemoji") {
-        if (!isOwner) {
-          await tgSafeSend(botToken, "sendMessage", {
-            chat_id: chatId,
-            text: "👑 Funnel, Channel & Emoji settings are Owner-only inside the WebView Admin Panel."
-          });
-          return;
-        }
         if (cmd === "/days" && args[0]) {
           const s = await updateSettings({ default_approval_days: Number(args[0]) });
           await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚙️ Default approval days updated to ${s.default_approval_days}d` });
@@ -906,13 +899,13 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         chat_id: chatId,
         text: renderRichHtml(
           `{{em:user}} <b>${escapeHtml(settings.brand_name)} ACCOUNT PROFILE</b> {{em:diamond}}\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `{{em:id}} <b>TG ID:</b> <code>${p.tgId}</code>\n` +
-            `{{em:link}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(p.gameUid || "NOT BOUND")}</code>\n` +
-            `{{em:chart}} <b>Status:</b> <code>${escapeHtml(p.status.toUpperCase())}</code>\n` +
-            `{{em:clock}} <b>Validity:</b> ${escapeHtml(p.validityLabel)}\n` +
-            `{{em:infinity}} <b>Signals Quota:</b> <b>${limitTxt}</b>\n` +
-            `{{em:spark}} <b>Signals Today:</b> ${p.usedToday}`,
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `{{em:id}} <b>TG ID:</b> <code>${p.tgId}</code>\n` +
+          `{{em:link}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(p.gameUid || "NOT BOUND")}</code>\n` +
+          `{{em:chart}} <b>Status:</b> <code>${escapeHtml(p.status.toUpperCase())}</code>\n` +
+          `{{em:clock}} <b>Validity:</b> ${escapeHtml(p.validityLabel)}\n` +
+          `{{em:infinity}} <b>Signals Quota:</b> <b>${limitTxt}</b>\n` +
+          `{{em:spark}} <b>Signals Today:</b> ${p.usedToday}`,
           settings
         ),
         parse_mode: "HTML"
@@ -943,11 +936,11 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         chat_id: chatId,
         text: renderRichHtml(
           `{{em:crown}} <b>${escapeHtml(settings.brand_name)} — ACCESS GUIDE</b> {{em:diamond}}\n` +
-            `━━━━━━━━━━━━━━━━━━━━━\n` +
-            `{{em:step1}} Join Official Telegram Channel\n` +
-            `{{em:step2}} Register on <b>${escapeHtml(settings.platform_name)}</b> (Code: <code>${escapeHtml(settings.invite_code)}</code>)\n` +
-            `{{em:step3}} Link <b>6-digit UID</b> &amp; send deposit proof (Min ₹${settings.min_deposit})\n\n` +
-            `{{em:gear}} <b>Commands:</b> /start · /status · /profile · /uid · /reset`,
+          `━━━━━━━━━━━━━━━━━━━━━\n` +
+          `{{em:step1}} Join Official Telegram Channel\n` +
+          `{{em:step2}} Register on <b>${escapeHtml(settings.platform_name)}</b> (Code: <code>${escapeHtml(settings.invite_code)}</code>)\n` +
+          `{{em:step3}} Link <b>6-digit UID</b> &amp; send deposit proof (Min ₹${settings.min_deposit})\n\n` +
+          `{{em:gear}} <b>Commands:</b> /start · /status · /profile · /uid · /reset`,
           settings
         ),
         parse_mode: "HTML",
@@ -967,6 +960,13 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
     if (cmd === "/uid" || (awaitingUidFlow && text && !text.startsWith("/"))) {
       if (userRow.status === "banned" || userRow.step === "banned") {
         await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: "🚫 Account suspended." });
+        return;
+      }
+      if (userRow.status === "frozen" || userRow.step === "frozen") {
+        await tgSafeSend(botToken, "sendMessage", {
+          chat_id: chatId,
+          text: "❄️ Account frozen — contact Admin before changing or binding UID."
+        });
         return;
       }
       const rawUidInput = cmd === "/uid" ? args.join("") : text;
@@ -1010,16 +1010,32 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       }
 
       const nowMs = Date.now();
+      const safeRegUrl = settings.register_url || "https://6eclub2.com/register?from=web&inviteCode=JFE2HCN";
+      const isAlreadyActive = Boolean(
+        userRow.approved &&
+          userRow.status !== "banned" &&
+          userRow.status !== "frozen" &&
+          (!userRow.expires_at || Number(userRow.expires_at) > nowMs)
+      );
+      const nextStep = isAlreadyActive ? "approved" : "awaiting_screenshot";
+      const nextStatus = isAlreadyActive
+        ? userRow.status === "trial" || userRow.plan_type === "free_trial"
+          ? "trial"
+          : "approved"
+        : "awaiting_screenshot";
+
       const updatedUserRes = await pool.query(
         `UPDATE users
          SET game_uid = $2,
              channel_verified = TRUE,
              reset_reason = '',
-             step = CASE WHEN approved = TRUE THEN 'approved' ELSE 'awaiting_screenshot' END,
-             updated_at = $3
+             approved = $3,
+             step = $4,
+             status = $5,
+             updated_at = $6
          WHERE tg_id = $1
          RETURNING *`,
-        [Number(from.id), cleanUid, nowMs]
+        [Number(from.id), cleanUid, isAlreadyActive, nextStep, nextStatus, nowMs]
       );
       const updatedUser = updatedUserRes.rows[0];
       const updatedProf = computeUserProfile(updatedUser, settings);
@@ -1029,14 +1045,14 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         if (appUrl && appUrl.startsWith("https://")) {
           kb.push([{ text: `🚀 Launch ${settings.brand_name} Predictor`, web_app: { url: appUrl } }]);
         }
-        kb.push([{ text: `🌐 Open ${settings.platform_name}`, url: settings.register_url }]);
+        kb.push([{ text: `🌐 Open ${settings.platform_name}`, url: safeRegUrl }]);
         await tgSafeSend(botToken, "sendMessage", {
           chat_id: chatId,
           text: renderRichHtml(
             `{{em:check}} <b>6-DIGIT UID LOCKED:</b> <code>${escapeHtml(cleanUid)}</code> {{em:crown}}\n` +
-              `━━━━━━━━━━━━━━━━━━━━━\n` +
-              `{{em:green}} Your <b>${escapeHtml(settings.brand_name)} VIP Terminal</b> is now unlocked!\n` +
-              `{{em:clock}} <b>Validity Left:</b> ${escapeHtml(updatedProf.validityLabel)}`,
+            `━━━━━━━━━━━━━━━━━━━━━\n` +
+            `{{em:green}} Your <b>${escapeHtml(settings.brand_name)} VIP Terminal</b> is now unlocked!\n` +
+            `{{em:clock}} <b>Validity Left:</b> ${escapeHtml(updatedProf.validityLabel)}`,
             settings
           ),
           parse_mode: "HTML",
@@ -1045,7 +1061,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         return;
       }
 
-      if (settings.auto_trial_enabled && !userRow.approved) {
+      if (settings.auto_trial_enabled && !isAlreadyActive) {
         await approveUserAction({
           botToken,
           appUrl,
@@ -1060,7 +1076,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
 
       const step3Kb = [
         [
-          { text: `🌐 Deposit on ${settings.platform_name}`, url: settings.register_url },
+          { text: `🌐 Deposit on ${settings.platform_name}`, url: safeRegUrl },
           { text: "✏️ Change UID", callback_data: "cb_change_uid" }
         ]
       ];
@@ -1071,10 +1087,10 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         chat_id: chatId,
         text: renderRichHtml(
           `{{em:check}} <b>6-DIGIT UID LOCKED:</b> <code>${escapeHtml(cleanUid)}</code> {{em:medal}}\n` +
-            `━━━━━━━━━━━━━━━━━━━━━\n` +
-            `{{em:step3}} <b>STEP 3 OF 3 — DEPOSIT PROOF</b> {{em:money}}\n\n` +
-            `Complete a minimum deposit of <b>₹${settings.min_deposit}</b> on <b>${escapeHtml(settings.platform_name)}</b> and drop your payment screenshot directly here.\n\n` +
-            `{{em:infinity}} Admin verification activates <b>∞ Unlimited Signals</b> (${settings.default_approval_hours || 24}h VIP / ${settings.free_trial_days}d Free Trial).`,
+          `━━━━━━━━━━━━━━━━━━━━━\n` +
+          `{{em:step3}} <b>STEP 3 OF 3 — DEPOSIT PROOF</b> {{em:money}}\n\n` +
+          `Complete a minimum deposit of <b>₹${settings.min_deposit}</b> on <b>${escapeHtml(settings.platform_name)}</b> and drop your payment screenshot directly here.\n\n` +
+          `{{em:infinity}} Admin verification activates <b>∞ Unlimited Signals</b> (${settings.default_approval_hours || 24}h VIP / ${settings.free_trial_days}d Free Trial).`,
           settings
         ),
         parse_mode: "HTML",
@@ -1102,7 +1118,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
 
     try {
       await tgCall(botToken, "answerCallbackQuery", { callback_query_id: q.id });
-    } catch {}
+    } catch { }
 
     const userRow = await upsertUser({
       tgId: fromId,
@@ -1186,8 +1202,8 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         chat_id: chatId,
         text: renderRichHtml(
           `{{em:user}} <b>STATUS:</b> <code>${escapeHtml(p.status.toUpperCase())}</code> {{em:diamond}}\n` +
-            `{{em:link}} <b>UID:</b> <code>${escapeHtml(p.gameUid || "NONE")}</code>\n` +
-            `{{em:clock}} <b>Validity:</b> ${escapeHtml(p.validityLabel)} | {{em:infinity}} <b>Signals:</b> <b>${limitTxt}</b>`,
+          `{{em:link}} <b>UID:</b> <code>${escapeHtml(p.gameUid || "NONE")}</code>\n` +
+          `{{em:clock}} <b>Validity:</b> ${escapeHtml(p.validityLabel)} | {{em:infinity}} <b>Signals:</b> <b>${limitTxt}</b>`,
           settings
         ),
         parse_mode: "HTML"
@@ -1220,10 +1236,10 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         chat_id: chatId,
         text: renderRichHtml(
           `{{em:announce}} <b>TARGET: ${escapeHtml(audienceLabel(audience).toUpperCase())}</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━\n` +
-            `Send your <b>Video</b>, <b>Photo</b>, <b>GIF</b>, or <b>Text</b> message now!\n\n` +
-            `{{em:spark}} Native <b>Telegram Premium Emojis</b> &amp; <code>{{em:crown}}</code> style tags are preserved automatically.\n` +
-            `Send /cancel to abort.`,
+          `━━━━━━━━━━━━━━━━━━━━━\n` +
+          `Send your <b>Video</b>, <b>Photo</b>, <b>GIF</b>, or <b>Text</b> message now!\n\n` +
+          `{{em:spark}} Native <b>Telegram Premium Emojis</b> &amp; <code>{{em:crown}}</code> style tags are preserved automatically.\n` +
+          `Send /cancel to abort.`,
           settings
         ),
         parse_mode: "HTML"
@@ -1273,7 +1289,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
           chat_id: chatId,
           message_id: messageId,
           reply_markup: { inline_keyboard: [] }
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       const progMsg = await tgSafeSend(botToken, "sendMessage", {
@@ -1291,7 +1307,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
               chat_id: chatId,
               message_id: progMsg.message_id,
               text: `⏳ Broadcasting... ${done}/${tot} processed (✅ ${sentCnt} · 🚫 ${blkCnt})`
-            }).catch(() => {});
+            }).catch(() => { });
           }
         }
       });
@@ -1299,14 +1315,14 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       const pct = res.total > 0 ? ((res.sent / res.total) * 100).toFixed(1) : "0.0";
       const reportHtml = renderRichHtml(
         `{{em:check}} <b>BROADCAST COMPLETE</b> {{em:party}}\n` +
-          `━━━━━━━━━━━━━━━━━━━━━\n` +
-          `{{em:id}} <b>Campaign:</b> <code>${escapeHtml(res.code)}</code>\n` +
-          `🎯 <b>Audience:</b> ${escapeHtml(audienceLabel(res.audience))}\n` +
-          `📦 <b>Media:</b> <code>${escapeHtml(String(res.mediaType).toUpperCase())}</code>\n` +
-          `{{em:green}} <b>Delivered:</b> ${res.sent} / ${res.total} (<b>${pct}%</b>)\n` +
-          `{{em:ban}} <b>Blocked / Deactivated:</b> ${res.blocked}\n` +
-          `{{em:warn}} <b>Other Failures:</b> ${res.failed}\n` +
-          `⏱ <b>Duration:</b> ${(res.durationMs / 1000).toFixed(1)}s`,
+        `━━━━━━━━━━━━━━━━━━━━━\n` +
+        `{{em:id}} <b>Campaign:</b> <code>${escapeHtml(res.code)}</code>\n` +
+        `🎯 <b>Audience:</b> ${escapeHtml(audienceLabel(res.audience))}\n` +
+        `📦 <b>Media:</b> <code>${escapeHtml(String(res.mediaType).toUpperCase())}</code>\n` +
+        `{{em:green}} <b>Delivered:</b> ${res.sent} / ${res.total} (<b>${pct}%</b>)\n` +
+        `{{em:ban}} <b>Blocked / Deactivated:</b> ${res.blocked}\n` +
+        `{{em:warn}} <b>Other Failures:</b> ${res.failed}\n` +
+        `⏱ <b>Duration:</b> ${(res.durationMs / 1000).toFixed(1)}s`,
         settings
       );
       if (progMsg?.message_id) {
@@ -1389,7 +1405,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         if (dep.telegram_file_id) {
           const m = dep.media_type === "document" ? "sendDocument" : "sendPhoto";
           const k = dep.media_type === "document" ? "document" : "photo";
-          await tgSafeSend(botToken, m, { chat_id: chatId, [k]: dep.telegram_file_id, caption: cap, parse_mode: "HTML", reply_markup: kb }).catch(() => {});
+          await tgSafeSend(botToken, m, { chat_id: chatId, [k]: dep.telegram_file_id, caption: cap, parse_mode: "HTML", reply_markup: kb }).catch(() => { });
         } else {
           await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: cap, parse_mode: "HTML", reply_markup: kb });
         }
@@ -1448,7 +1464,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unbanned ${targetId}.` });
       }
     } catch (cbErr) {
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚠️ Action failed: ${cbErr?.message || "error"}` }).catch(() => {});
+      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚠️ Action failed: ${cbErr?.message || "error"}` }).catch(() => { });
       return;
     }
 
@@ -1457,7 +1473,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         chat_id: chatId,
         message_id: messageId,
         reply_markup: { inline_keyboard: [] }
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 }
