@@ -1,0 +1,19 @@
+{
+  "name": "darwin-ai-v3-backend",
+  "version": "3.0.0",
+  "description": "DARWIN AI V3 Unified Backend API, PostgreSQL Store & Telegram Bot",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}
