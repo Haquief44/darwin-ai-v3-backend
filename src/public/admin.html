@@ -197,6 +197,7 @@
         </div>
         <span>DARWIN AI V3 COMMAND</span>
         <span class="badge" id="botTag">@darwinxaibot</span>
+        <span class="badge" id="roleTag" style="display:none;">OWNER</span>
       </div>
       <div class="row">
         <button class="btn btn-blue" id="refreshBtn">Refresh Live</button>
@@ -226,8 +227,8 @@
         <span>Members Directory</span>
         <span class="tab-count" id="memCountBadge">0</span>
       </button>
-      <button class="tab-btn" data-tab="access">
-        <span>Access &amp; Security</span>
+      <button class="tab-btn" data-tab="access" id="ownerAccessTabBtn" style="display:none;">
+        <span>Owner Controls</span>
       </button>
       <button class="tab-btn" data-tab="broadcast">
         <span>Broadcast</span>
@@ -481,13 +482,34 @@
         const data = await api(url);
         state.overview = data;
         document.getElementById("botTag").textContent = "@" + (data.botUsername || "darwinxaibot");
+        const isOwner = Boolean(data.isOwner);
+        const roleTag = document.getElementById("roleTag");
+        roleTag.textContent = isOwner ? "OWNER" : "CO-ADMIN";
+        roleTag.style.display = "inline-flex";
+        const ownerTabBtn = document.getElementById("ownerAccessTabBtn");
+        const ownerTabPanel = document.getElementById("tab-access");
+        if (isOwner) {
+          ownerTabBtn.style.display = "inline-flex";
+          renderSettings(data.settings || {});
+          renderLogs(data.auditLogs || []);
+        } else {
+          ownerTabBtn.style.display = "none";
+          if (ownerTabPanel.classList.contains("active")) {
+            ownerTabPanel.classList.remove("active");
+            ownerTabBtn.classList.remove("active");
+            document.querySelector('[data-tab="requests"]').classList.add("active");
+            document.getElementById("tab-requests").classList.add("active");
+          }
+          const sf = document.getElementById("settingsForm");
+          if (sf) sf.innerHTML = "";
+          const ll = document.getElementById("logsList");
+          if (ll) ll.innerHTML = "";
+        }
         document.getElementById("reqCountBadge").textContent = String(data.stats?.pending ?? 0);
         document.getElementById("memCountBadge").textContent = String(data.users?.length ?? 0);
         renderKpis(data.stats);
         renderDeposits(data.deposits || []);
         renderUsers(data.users || []);
-        renderSettings(data.settings || {});
-        renderLogs(data.auditLogs || []);
       } catch (e) {
         showToast(e.message, true);
       }

@@ -776,22 +776,29 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         return;
       }
 
-      if (cmd === "/days" && args[0]) {
-        const s = await updateSettings({ default_approval_days: Number(args[0]) });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚙️ Default approval days updated to ${s.default_approval_days}d` });
-        return;
-      }
-
-      if (cmd === "/setchannel" && args[0]) {
-        const s = await updateSettings({ channel_id: args[0].trim() });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `📢 Channel ID set to ${s.channel_id}` });
-        return;
-      }
-
-      if (cmd === "/setemoji" && args[0] && args[1]) {
-        const s = await updateSettings({ custom_emoji_map: { [args[0].toLowerCase()]: args[1].trim() } });
-        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✨ Custom emoji '${args[0]}' saved.` });
-        return;
+      if (cmd === "/days" || cmd === "/setchannel" || cmd === "/setemoji") {
+        if (!isOwner) {
+          await tgSafeSend(botToken, "sendMessage", {
+            chat_id: chatId,
+            text: "👑 Funnel, Channel & Emoji settings are Owner-only inside the WebView Admin Panel."
+          });
+          return;
+        }
+        if (cmd === "/days" && args[0]) {
+          const s = await updateSettings({ default_approval_days: Number(args[0]) });
+          await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚙️ Default approval days updated to ${s.default_approval_days}d` });
+          return;
+        }
+        if (cmd === "/setchannel" && args[0]) {
+          const s = await updateSettings({ channel_id: args[0].trim() });
+          await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `📢 Channel ID set to ${s.channel_id}` });
+          return;
+        }
+        if (cmd === "/setemoji" && args[0] && args[1]) {
+          const s = await updateSettings({ custom_emoji_map: { [args[0].toLowerCase()]: args[1].trim() } });
+          await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✨ Custom emoji '${args[0]}' saved.` });
+          return;
+        }
       }
 
       if (cmd === "/broadcast") {

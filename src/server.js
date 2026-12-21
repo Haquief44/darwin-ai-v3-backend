@@ -263,6 +263,15 @@ async function requireAdminAuth(req, res, next) {
   }
 }
 
+function requireOwnerAuth(req, res, next) {
+  return requireAdminAuth(req, res, () => {
+    if (!isOwnerTgId(req.adminActorId)) {
+      return res.status(403).json({ ok: false, error: "owner_only" });
+    }
+    return next();
+  });
+}
+
 // ---------- Health & Static Admin ----------
 app.get("/health", async (_req, res) => {
   try {
@@ -797,19 +806,32 @@ app.get("/api/admin/overview", requireAdminAuth, async (req, res) => {
       depParams
     );
 
-    const logsRes = await pool.query(
-      `SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 80`
-    );
+    const isOwner = isOwnerTgId(req.adminActorId);
+    const logsRes = isOwner
+      ? await pool.query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 80`)
+      : { rows: [] };
+
+    const safeSettings = isOwner
+      ? settings
+      : {
+          brand_name: settings.brand_name,
+          platform_name: settings.platform_name,
+          min_deposit: settings.min_deposit,
+          default_approval_days: settings.default_approval_days,
+          default_approval_hours: settings.default_approval_hours ?? 24,
+          free_trial_days: settings.free_trial_days,
+          default_vip_limit: settings.default_vip_limit
+        };
 
     return res.json({
       ok: true,
       botUsername,
       appUrl: APP_URL,
       selfUrl: SELF_PUBLIC_URL,
-      isOwner: isOwnerTgId(req.adminActorId),
+      isOwner,
       ownerTgId: OWNER_TG_ID,
       stats: statsRow,
-      settings,
+      settings: safeSettings,
       users: usersRes.rows.map((r) => computeUserProfile(r, settings)),
       deposits: depositsRes.rows.map((d) => {
         const userCurrentlyActive = Boolean(
@@ -853,7 +875,7 @@ app.get("/api/admin/overview", requireAdminAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/users/grant", requireAdminAuth, async (req, res) => {
+app.post("/api/admin/users/grant", requireOwnerAuth, async (req, res) => {
   try {
     const rawTarget = String(req.body?.target || "").trim();
     if (!rawTarget) return res.status(400).json({ ok: false, error: "target_required" });
@@ -1102,21 +1124,13 @@ app.post("/api/admin/deposits/:id/reject", requireAdminAuth, async (req, res) =>
   }
 });
 
-app.put("/api/admin/settings", requireAdminAuth, async (req, res) => {
+app.put("/api/admin/settings", requireOwnerAuth, async (req, res) => {
   try {
     const patch = { ...(req.body || {}) };
     if (Array.isArray(patch.admin_tg_ids)) {
       const cleaned = patch.admin_tg_ids.map(Number).filter((x) => Number.isFinite(x) && x > 0);
       if (!cleaned.includes(OWNER_TG_ID)) cleaned.unshift(OWNER_TG_ID);
-      const nextAdmins = [...new Set(cleaned)];
-      const prevAdmins = [...new Set((req.settings?.admin_tg_ids || [OWNER_TG_ID]).map(Number))];
-      const changed =
-        nextAdmins.length !== prevAdmins.length ||
-        nextAdmins.some((id, idx) => prevAdmins[idx] !== id);
-      if (changed && !isOwnerTgId(req.adminActorId)) {
-        return res.status(403).json({ ok: false, error: "owner_only_manage_admins" });
-      }
-      patch.admin_tg_ids = nextAdmins;
+      patch.admin_tg_ids = [...new Set(cleaned)];
     }
     const updated = await updateSettings(patch);
     await recordAudit(req.adminActorId, "update_settings", null, { keys: Object.keys(patch) });
@@ -1159,7 +1173,7 @@ app.post("/api/admin/broadcast/clear", requireAdminAuth, async (req, res) => {
   }
 });
 
-app.post("/api/admin/channel/check", requireAdminAuth, async (req, res) => {
+app.post("/api/admin/channel/check", requireOwnerAuth, async (req, res) => {
   try {
     const channelId = String(req.body?.channelId || req.settings.channel_id || "").trim();
     if (!channelId) {
