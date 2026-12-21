@@ -15,8 +15,18 @@ export const pool = new Pool({
   connectionString: dbUrl,
   ssl: useSsl ? { rejectUnauthorized: false } : false,
   max: 12,
-  idleTimeoutMillis: 30000
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000,
+  keepAlive: true
 });
+
+let settingsCache = null;
+let settingsCacheExpiresAt = 0;
+
+export function invalidateSettingsCache() {
+  settingsCache = null;
+  settingsCacheExpiresAt = 0;
+}
 
 const DEFAULT_ADMINS = (process.env.ADMIN_USER_IDS || "1703151951")
   .split(",")
@@ -200,8 +210,14 @@ export async function initDb() {
 }
 
 export async function getSettings() {
+  const now = Date.now();
+  if (settingsCache && now < settingsCacheExpiresAt) {
+    return settingsCache;
+  }
   const { rows } = await pool.query("SELECT * FROM settings WHERE id = 1");
-  return rows[0] || DEFAULT_SETTINGS;
+  settingsCache = rows[0] || DEFAULT_SETTINGS;
+  settingsCacheExpiresAt = now + 10000;
+  return settingsCache;
 }
 
 export async function updateSettings(patch) {
@@ -287,6 +303,8 @@ export async function updateSettings(patch) {
       Date.now()
     ]
   );
+  settingsCache = rows[0];
+  settingsCacheExpiresAt = Date.now() + 10000;
   return rows[0];
 }
 
@@ -314,6 +332,8 @@ export async function upsertUser({ tgId, username = "", firstName = "Player", la
     RETURNING *`,
     [Number(tgId), username, firstName, lastName, now]
   );
+  settingsCache = rows[0];
+  settingsCacheExpiresAt = Date.now() + 10000;
   return rows[0];
 }
 
