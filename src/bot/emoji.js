@@ -1,3 +1,4 @@
+import https from "node:https";
 import { escapeHtml } from "../security.js";
 
 /**
@@ -121,14 +122,78 @@ export function stripTgEmojiTags(html) {
   return String(html).replace(/<tg-emoji\s+emoji-id="[^"]*">([^<]*)<\/tg-emoji>/gi, "$1");
 }
 
+const tgAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 15000,
+  maxSockets: 24,
+  family: 4
+});
+
+function httpsRequestIpv4(url, { method = "GET", headers = {}, body = null, timeoutMs = 10000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      url,
+      { method, headers, agent: tgAgent, family: 4, timeout: timeoutMs },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode || 500,
+            headers: res.headers,
+            buffer: Buffer.concat(chunks)
+          });
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error(`HTTPS request timeout after ${timeoutMs}ms`));
+    });
+    req.on("error", reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+export async function fetchBinaryIpv4(url) {
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await httpsRequestIpv4(url, { method: "GET", timeoutMs: 10000 });
+      if (res.status >= 300 && res.status < 400 && res.headers.location) {
+        return await httpsRequestIpv4(res.headers.location, { method: "GET", timeoutMs: 10000 });
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
 export async function tgCall(botToken, method, payload = {}) {
   const url = `https://api.telegram.org/bot${botToken}/${method}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
+  const rawBody = JSON.stringify(payload);
+  let res;
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      res = await httpsRequestIpv4(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(rawBody)
+        },
+        body: rawBody,
+        timeoutMs: 10000
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!res) throw lastErr;
+  const data = JSON.parse(res.buffer.toString("utf8") || "{}");
   if (!data.ok) {
     const err = new Error(data.description || `Telegram API error (${method})`);
     err.code = data.error_code;
