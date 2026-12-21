@@ -226,16 +226,25 @@ export async function unfreezeUserAction({ botToken, appUrl, tgId, actorId }) {
   const cur = await pool.query("SELECT * FROM users WHERE tg_id = $1", [Number(tgId)]);
   if (!cur.rows.length) throw new Error("User not found");
   const u = cur.rows[0];
+  const hasValidUid = /^\d{6}$/.test(String(u.game_uid || ""));
   const validExp = u.expires_at && Number(u.expires_at) > now;
   const nextApproved = Boolean(u.approved && validExp);
-  const nextStep = nextApproved ? "approved" : u.game_uid ? "awaiting_screenshot" : "awaiting_uid";
-  const nextStatus = nextApproved
-    ? u.plan_type === "free_trial"
-      ? "trial"
-      : "approved"
-    : u.game_uid
-      ? "pending"
-      : "unregistered";
+  const nextStep = !u.channel_verified
+    ? "channel_pending"
+    : !hasValidUid
+      ? "uid_pending"
+      : nextApproved
+        ? "approved"
+        : "awaiting_screenshot";
+  const nextStatus = !u.channel_verified
+    ? "unregistered"
+    : !hasValidUid
+      ? "uid_pending"
+      : nextApproved
+        ? u.plan_type === "free_trial"
+          ? "trial"
+          : "approved"
+        : "awaiting_screenshot";
 
   const { rows } = await pool.query(
     `UPDATE users SET step = $2, status = $3, approved = $4, freeze_reason = '', updated_at = $5
@@ -317,7 +326,11 @@ export async function resetUserAction({ botToken, tgId, actorId, reason = "", is
   const settings = await getSettings();
   const now = Date.now();
   const cleanReason =
-    reason || (isSelf ? "Self-reset requested" : "Reset by Admin — Re-registration required");
+    reason || (isSelf ? "User requested UID reset" : "Reset by Admin — Re-registration required");
+  const curRes = await pool.query("SELECT channel_verified FROM users WHERE tg_id = $1", [Number(tgId)]);
+  const wasVerified = Boolean(curRes.rows[0]?.channel_verified);
+  const targetStep = isSelf ? (wasVerified ? "uid_pending" : "channel_pending") : "reset_denied";
+  const targetStatus = isSelf ? (wasVerified ? "uid_pending" : "unregistered") : "reset";
   const { rows } = await pool.query(
     `UPDATE users SET
       approved = FALSE,
@@ -332,7 +345,7 @@ export async function resetUserAction({ botToken, tgId, actorId, reason = "", is
       freeze_reason = '',
       updated_at = $5
      WHERE tg_id = $1 RETURNING *`,
-    [Number(tgId), isSelf ? "start" : "reset_denied", isSelf ? "unregistered" : "reset", cleanReason, now]
+    [Number(tgId), targetStep, targetStatus, cleanReason, now]
   );
   if (!rows.length) throw new Error("User not found");
   await pool.query(
@@ -345,9 +358,14 @@ export async function resetUserAction({ botToken, tgId, actorId, reason = "", is
       botToken,
       tgId,
       renderRichHtml(
-        `{{em:warn}} <b>ACCOUNT RESET BY ADMIN</b>\nReason: ${escapeHtml(cleanReason)}\n\nPlease re-register via ${escapeHtml(settings.register_url)} (Code: <code>${escapeHtml(settings.invite_code)}</code>) and send /start.`,
+        `{{em:warn}} <b>ACCOUNT RESET BY ADMIN</b>\nReason: ${escapeHtml(cleanReason)}\n\nRegister a fresh <b>${escapeHtml(settings.platform_name)}</b> account using Invite Code <code>${escapeHtml(settings.invite_code)}</code>, then reply with your new <b>6-digit UID</b>.`,
         settings
-      )
+      ),
+      {
+        reply_markup: {
+          inline_keyboard: [[{ text: `🔥 Register ${settings.platform_name}`, url: settings.register_url }]]
+        }
+      }
     );
   }
   return computeUserProfile(rows[0], settings);
@@ -358,10 +376,19 @@ export async function unbindUidAction({ botToken, tgId, actorId }) {
   const now = Date.now();
   const cur = await pool.query("SELECT * FROM users WHERE tg_id = $1", [Number(tgId)]);
   if (!cur.rows.length) throw new Error("User not found");
-  const nextStep = cur.rows[0].approved ? "approved" : "awaiting_uid";
+  const nextStep = cur.rows[0].channel_verified ? "uid_pending" : "channel_pending";
+  const nextStatus = cur.rows[0].approved
+    ? cur.rows[0].plan_type === "free_trial"
+      ? "trial"
+      : "approved"
+    : nextStep;
   const { rows } = await pool.query(
-    `UPDATE users SET game_uid = NULL, step = $2, updated_at = $3 WHERE tg_id = $1 RETURNING *`,
-    [Number(tgId), nextStep, now]
+    `UPDATE users SET game_uid = NULL, step = $2, status = $3, updated_at = $4 WHERE tg_id = $1 RETURNING *`,
+    [Number(tgId), nextStep, nextStatus, now]
+  );
+  await pool.query(
+    `UPDATE deposits SET status = 'cancelled', reviewed_by = $2, reviewed_at = $3 WHERE tg_id = $1 AND status = 'pending'`,
+    [Number(tgId), actorId ? Number(actorId) : null, now]
   );
   await recordAudit(actorId, "unbind_uid", tgId, {});
   await notifyUserSafe(
@@ -371,9 +398,14 @@ export async function unbindUidAction({ botToken, tgId, actorId }) {
       `{{em:unlock}} <b>GAME UID CLEARED</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━\n` +
         `Your linked <b>${escapeHtml(settings.platform_name)}</b> UID was unbound.\n` +
-        `{{em:arrow}} Reply with your <b>6-digit UID</b> (e.g. <code>849201</code>) to link a new account.`,
+        `{{em:arrow}} Reply directly with your <b>6-digit UID</b> (e.g. <code>849201</code>) to link your account.`,
       settings
-    )
+    ),
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: `🔥 Register ${settings.platform_name}`, url: settings.register_url }]]
+      }
+    }
   );
   return computeUserProfile(rows[0], settings);
 }

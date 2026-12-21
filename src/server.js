@@ -534,11 +534,15 @@ app.post("/api/me/uid", requireUserAuth, async (req, res) => {
     }
 
     const dup = await pool.query(
-      `SELECT tg_id FROM users
-       WHERE game_uid = $1 AND tg_id <> $2 AND status NOT IN ('banned', 'reset', 'unregistered')`,
+      `SELECT tg_id, status, step FROM users
+       WHERE game_uid = $1 AND tg_id <> $2 AND status NOT IN ('reset', 'unregistered')`,
       [cleanUid, profile.tgId]
     );
     if (dup.rows.length) {
+      const hit = dup.rows[0];
+      if (hit.status === "banned" || hit.step === "banned") {
+        return res.status(403).json({ ok: false, error: "uid_banned" });
+      }
       return res.status(409).json({ ok: false, error: "uid_already_linked" });
     }
 
@@ -628,15 +632,24 @@ app.post("/api/me/reset", requireUserAuth, async (req, res) => {
       return res.status(403).json({ ok: false, error: "self_reset_forbidden", profile });
     }
     const now = Date.now();
+    const nextStep = profile.channelVerified ? "uid_pending" : "channel_pending";
     const { rows } = await pool.query(
       `UPDATE users SET
         approved = FALSE,
-        step = 'uid_pending',
-        status = 'uid_pending',
+        step = $2,
+        status = $2,
         game_uid = NULL,
+        approved_at = NULL,
+        expires_at = NULL,
+        limit_alerted_at = NULL,
         reset_reason = 'User requested UID reset',
-        updated_at = $2
+        updated_at = $3
        WHERE tg_id = $1 RETURNING *`,
+      [profile.tgId, nextStep, now]
+    );
+    await pool.query(
+      `UPDATE deposits SET status = 'cancelled', reviewed_by = $1, reviewed_at = $2
+       WHERE tg_id = $1 AND status = 'pending'`,
       [profile.tgId, now]
     );
     await recordAudit(profile.tgId, "user_self_reset", profile.tgId, {});

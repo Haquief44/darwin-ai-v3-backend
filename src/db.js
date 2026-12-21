@@ -91,7 +91,7 @@ export async function initDb() {
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_active_uid
       ON users (game_uid)
-      WHERE game_uid IS NOT NULL AND status NOT IN ('banned', 'reset', 'unregistered');
+      WHERE game_uid IS NOT NULL AND status NOT IN ('reset', 'unregistered');
 
     CREATE TABLE IF NOT EXISTS deposits (
       id SERIAL PRIMARY KEY,
@@ -210,6 +210,14 @@ export async function initDb() {
       now
     ]
   );
+
+  // Ensure banned UIDs stay protected inside idx_users_active_uid
+  await pool.query(`DROP INDEX IF EXISTS idx_users_active_uid`).catch(() => {});
+  await pool.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_active_uid
+     ON users (game_uid)
+     WHERE game_uid IS NOT NULL AND status NOT IN ('reset', 'unregistered')`
+  ).catch(() => {});
 
   // Cleanly normalize legacy defaults (999 cap -> 0 unlimited; 300 min_deposit -> 100)
   await pool.query(

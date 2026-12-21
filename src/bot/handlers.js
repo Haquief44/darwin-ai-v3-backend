@@ -362,23 +362,25 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
   // Resume user at their current sequential step if already past channel join
   if (userRow.channel_verified) {
     if (!profile.hasValidUid) {
+      const resetNote = userRow.reset_reason
+        ? `\n{{em:warn}} <i>${escapeHtml(userRow.reset_reason)}</i>\n`
+        : "";
       await tgSafeSend(botToken, "sendMessage", {
         chat_id: chatId,
         text: renderRichHtml(
           `{{em:step2}} <b>STEP 2 OF 3 — ${escapeHtml(settings.platform_name)} SETUP</b> {{em:game}}\n` +
             `━━━━━━━━━━━━━━━━━━━━━\n` +
-            `{{em:check}} Channel Verified!\n\n` +
-            `Register your player account on <b>${escapeHtml(settings.platform_name)}</b> using our verified portal &amp; invite code:\n\n` +
-            `{{em:globe}} <b>Portal:</b> ${escapeHtml(settings.register_url)}\n` +
+            `{{em:check}} Channel Verified!${resetNote}\n` +
             `{{em:id}} <b>Invite Code:</b> <code>${escapeHtml(settings.invite_code)}</code>\n\n` +
-            `{{em:arrow}} Once registered, send your <b>exact 6-digit Game UID</b> (example: <code>849201</code> or <code>/uid 849201</code>).`,
+            `{{em:arrow}} <b>1.</b> Tap <b>Register ${escapeHtml(settings.platform_name)}</b> below to create your account\n` +
+            `{{em:arrow}} <b>2.</b> Reply directly here with your <b>exact 6-digit Game UID</b> (example: <code>849201</code>)`,
           settings
         ),
         parse_mode: "HTML",
         disable_web_page_preview: true,
         reply_markup: {
           inline_keyboard: [
-            [{ text: `🌐 Register on ${settings.platform_name}`, url: settings.register_url }]
+            [{ text: `🔥 Register ${settings.platform_name} (${settings.invite_code})`, url: settings.register_url }]
           ]
         }
       });
@@ -389,7 +391,10 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
     if (appUrl && appUrl.startsWith("https://")) {
       kbStep3.push([{ text: "📲 Open Verification Vault", web_app: { url: appUrl } }]);
     }
-    kbStep3.push([{ text: `🌐 Open ${settings.platform_name}`, url: settings.register_url }]);
+    kbStep3.push([
+      { text: `🌐 Deposit on ${settings.platform_name}`, url: settings.register_url },
+      { text: "✏️ Change UID", callback_data: "cb_change_uid" }
+    ]);
     kbStep3.push([{ text: "🔄 Check Approval Status", callback_data: "check_status" }]);
 
     await tgSafeSend(botToken, "sendMessage", {
@@ -439,10 +444,25 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
 
 async function handleDepositSubmission({ botToken, settings, userRow, fileId, mediaType, caption, chatId }) {
   const profile = computeUserProfile(userRow, settings);
+  if (profile.isBanned) {
+    await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: "🚫 Account suspended." });
+    return;
+  }
+  if (profile.isFrozen) {
+    await tgSafeSend(botToken, "sendMessage", {
+      chat_id: chatId,
+      text: renderRichHtml(
+        `{{em:freeze}} <b>ACCOUNT FROZEN</b>\nReason: ${escapeHtml(profile.freezeReason || "Admin review in progress.")}\n\nPlease await Admin unfreeze before uploading new proofs.`,
+        settings
+      ),
+      parse_mode: "HTML"
+    });
+    return;
+  }
   if (profile.hasAccess) {
     await tgSafeSend(botToken, "sendMessage", {
       chat_id: chatId,
-      text: renderRichHtml(`{{em:check}} Your access is already active (${profile.daysLeft}d left).`, settings),
+      text: renderRichHtml(`{{em:check}} Your access is already active (${escapeHtml(profile.validityLabel)} left).`, settings),
       parse_mode: "HTML"
     });
     return;
@@ -452,10 +472,19 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
   const trimmedCap = (caption || "").trim();
   if (/^\d{6}$/.test(trimmedCap)) {
     const dup = await pool.query(
-      "SELECT tg_id FROM users WHERE game_uid = $1 AND tg_id <> $2 AND status NOT IN ('banned','reset','unregistered')",
+      "SELECT tg_id, status, step FROM users WHERE game_uid = $1 AND tg_id <> $2 AND status NOT IN ('reset','unregistered')",
       [trimmedCap, Number(userRow.tg_id)]
     );
-    if (!dup.rows.length) effectiveUid = trimmedCap;
+    if (dup.rows.length) {
+      const hit = dup.rows[0];
+      const msgTxt =
+        hit.status === "banned" || hit.step === "banned"
+          ? `{{em:ban}} <b>Restricted UID</b>\nUID <code>${escapeHtml(trimmedCap)}</code> is permanently blocked due to a prior account ban.`
+          : `{{em:siren}} <b>Duplicate UID Rejected</b>\nUID <code>${escapeHtml(trimmedCap)}</code> is already linked to another active member.`;
+      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: renderRichHtml(msgTxt, settings), parse_mode: "HTML" });
+      return;
+    }
+    effectiveUid = trimmedCap;
   }
 
   if (!effectiveUid) {
@@ -896,6 +925,13 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: "🚫 Banned accounts cannot self-reset." });
         return;
       }
+      if (userRow.status === "frozen" || userRow.step === "frozen") {
+        await tgSafeSend(botToken, "sendMessage", {
+          chat_id: chatId,
+          text: "❄️ Frozen accounts cannot self-reset. Contact Admin for review."
+        });
+        return;
+      }
       await resetUserAction({ botToken, tgId: from.id, actorId: from.id, isSelf: true });
       const fresh = (await pool.query("SELECT * FROM users WHERE tg_id = $1", [Number(from.id)])).rows[0];
       await sendStartOrVipCard({ botToken, appUrl, chatId, userRow: fresh, settings });
@@ -954,14 +990,18 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       }
 
       const dup = await pool.query(
-        "SELECT tg_id FROM users WHERE game_uid = $1 AND tg_id <> $2 AND status NOT IN ('banned','reset','unregistered')",
+        "SELECT tg_id, status, step FROM users WHERE game_uid = $1 AND tg_id <> $2 AND status NOT IN ('reset','unregistered')",
         [cleanUid, Number(from.id)]
       );
       if (dup.rows.length) {
+        const hit = dup.rows[0];
+        const isBannedUid = hit.status === "banned" || hit.step === "banned";
         await tgSafeSend(botToken, "sendMessage", {
           chat_id: chatId,
           text: renderRichHtml(
-            `{{em:siren}} <b>Duplicate UID Rejected</b>\nThis 6-digit ${escapeHtml(settings.platform_name)} UID is already bound to another active member.`,
+            isBannedUid
+              ? `{{em:ban}} <b>Restricted UID Rejected</b>\nThis 6-digit ${escapeHtml(settings.platform_name)} UID is permanently blocked due to a prior account ban.`
+              : `{{em:siren}} <b>Duplicate UID Rejected</b>\nThis 6-digit ${escapeHtml(settings.platform_name)} UID is already bound to another active member.`,
             settings
           ),
           parse_mode: "HTML"
@@ -1018,6 +1058,15 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         return;
       }
 
+      const step3Kb = [
+        [
+          { text: `🌐 Deposit on ${settings.platform_name}`, url: settings.register_url },
+          { text: "✏️ Change UID", callback_data: "cb_change_uid" }
+        ]
+      ];
+      if (appUrl && appUrl.startsWith("https://")) {
+        step3Kb.unshift([{ text: "📲 Open Verification Vault", web_app: { url: appUrl } }]);
+      }
       await tgSafeSend(botToken, "sendMessage", {
         chat_id: chatId,
         text: renderRichHtml(
@@ -1029,18 +1078,17 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
           settings
         ),
         parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [[{ text: `🌐 Open ${settings.platform_name}`, url: settings.register_url }]]
-        }
+        reply_markup: { inline_keyboard: step3Kb }
       });
       return;
     }
 
-    await tgSafeSend(botToken, "sendMessage", {
-      chat_id: chatId,
-      text: "Send /start to begin or /status to check your access.",
-      parse_mode: "HTML"
-    });
+    // Zero dead ends: any unrecognized message routes smartly to the user's live funnel card (or admin console)
+    if (isAdmin && text.startsWith("/")) {
+      await sendAdminConsole({ botToken, chatId, userId: from.id, adminUrl, settings });
+      return;
+    }
+    await sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings });
     return;
   }
 
@@ -1098,10 +1146,9 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
           `{{em:check}} <b>CHANNEL VERIFIED — STEP 2 UNLOCKED</b> {{em:party}}\n` +
             `━━━━━━━━━━━━━━━━━━━━━\n` +
             `{{em:step2}} <b>STEP 2 OF 3 — ${escapeHtml(settings.platform_name)} REGISTRATION &amp; UID</b> {{em:game}}\n\n` +
-            `{{em:globe}} <b>Official Portal:</b> ${escapeHtml(settings.register_url)}\n` +
             `{{em:id}} <b>Invite Code:</b> <code>${escapeHtml(settings.invite_code)}</code>\n\n` +
-            `{{em:arrow}} <b>1.</b> Register your <b>${escapeHtml(settings.platform_name)}</b> account via the button below\n` +
-            `{{em:arrow}} <b>2.</b> Reply directly in this chat with your <b>exact 6-digit Game UID</b> (e.g. <code>849201</code>)`,
+            `{{em:arrow}} <b>1.</b> Tap <b>Register ${escapeHtml(settings.platform_name)}</b> below to sign up\n` +
+            `{{em:arrow}} <b>2.</b> Reply directly here with your <b>exact 6-digit Game UID</b> (e.g. <code>849201</code>)`,
           settings
         ),
         parse_mode: "HTML",
@@ -1110,6 +1157,25 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
           inline_keyboard: [[{ text: `🔥 Register ${settings.platform_name} (${settings.invite_code})`, url: settings.register_url }]]
         }
       });
+      return;
+    }
+
+    if (data === "cb_change_uid") {
+      const p = computeUserProfile(userRow, settings);
+      if (p.isBanned || p.isFrozen) {
+        await tgSafeSend(botToken, "sendMessage", {
+          chat_id: chatId,
+          text: p.isBanned ? "🚫 Account suspended." : "❄️ Account frozen — contact Admin."
+        });
+        return;
+      }
+      if (p.hasAccess) {
+        await sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings });
+        return;
+      }
+      await resetUserAction({ botToken, tgId: fromId, actorId: fromId, reason: "User changing UID", isSelf: true });
+      const fresh = (await pool.query("SELECT * FROM users WHERE tg_id = $1", [fromId])).rows[0];
+      await sendStartOrVipCard({ botToken, appUrl, chatId, userRow: fresh, settings });
       return;
     }
 
