@@ -23,6 +23,7 @@ import {
   upsertUser
 } from "./db.js";
 import {
+  alertLimitEndedForUser,
   approveUserAction,
   banUserAction,
   broadcastAction,
@@ -31,6 +32,7 @@ import {
   rejectDepositAction,
   resetUserAction,
   setUserConfigAction,
+  sweepExpiredUsersAndAlert,
   unbindUidAction,
   unbanUserAction,
   unfreezeUserAction
@@ -79,6 +81,7 @@ function buildPublicConfig(settings) {
     channelLink: settings.channel_link,
     minDeposit: settings.min_deposit,
     defaultApprovalDays: settings.default_approval_days,
+    defaultApprovalHours: settings.default_approval_hours ?? 24,
     freeTrialDays: settings.free_trial_days,
     defaultVipLimit: settings.default_vip_limit,
     announcementActive: Boolean(settings.announcement_active),
@@ -182,10 +185,15 @@ function extractBearer(req) {
   return "";
 }
 
-function buildAvatarUrl(tgId, photoUrl = "") {
+function buildAvatarUrl(tgId, photoUrl = "", firstName = "") {
   if (!SELF_PUBLIC_URL) return photoUrl || "";
   const token = signSessionToken(
-    { tgId: Number(tgId), purpose: "avatar", photoUrl: photoUrl || "" },
+    {
+      tgId: Number(tgId),
+      purpose: "avatar",
+      photoUrl: photoUrl || "",
+      fn: String(firstName || "D").slice(0, 2)
+    },
     SESSION_SECRET,
     24 * 60 * 60 * 1000
   );
@@ -194,7 +202,7 @@ function buildAvatarUrl(tgId, photoUrl = "") {
 
 function enrichProfile(userRow, settings, initPhotoUrl = "") {
   const base = computeUserProfile(userRow, settings);
-  const avatarUrl = buildAvatarUrl(base.tgId, initPhotoUrl || "");
+  const avatarUrl = buildAvatarUrl(base.tgId, initPhotoUrl || "", base.firstName);
   return {
     ...base,
     photoUrl: initPhotoUrl || avatarUrl,
@@ -318,7 +326,16 @@ app.post("/api/auth/session", async (req, res) => {
       12 * 60 * 60 * 1000
     );
 
-    const avatarUrl = buildAvatarUrl(profile.tgId, check.user.photoUrl || "");
+    if (profile.isExpired || profile.limitExceeded) {
+      alertLimitEndedForUser({
+        botToken: BOT_TOKEN,
+        userRow,
+        reasonType: profile.isExpired ? "expired" : "daily_limit",
+        settings
+      }).catch(() => {});
+    }
+
+    const avatarUrl = buildAvatarUrl(profile.tgId, check.user.photoUrl || "", profile.firstName);
 
     return res.json({
       ok: true,
@@ -346,6 +363,7 @@ app.get("/api/avatar", async (req, res) => {
     }
 
     if (BOT_TOKEN) {
+      let fileId = null;
       try {
         const photos = await tgCall(BOT_TOKEN, "getUserProfilePhotos", {
           user_id: Number(claims.tgId),
@@ -354,7 +372,20 @@ app.get("/api/avatar", async (req, res) => {
         const sizes = photos?.photos?.[0];
         if (Array.isArray(sizes) && sizes.length > 0) {
           const pick = sizes[Math.min(1, sizes.length - 1)] || sizes[0];
-          const info = await tgCall(BOT_TOKEN, "getFile", { file_id: pick.file_id });
+          fileId = pick?.file_id || null;
+        }
+      } catch {}
+
+      if (!fileId) {
+        try {
+          const chat = await tgCall(BOT_TOKEN, "getChat", { chat_id: Number(claims.tgId) });
+          fileId = chat?.photo?.big_file_id || chat?.photo?.small_file_id || null;
+        } catch {}
+      }
+
+      if (fileId) {
+        try {
+          const info = await tgCall(BOT_TOKEN, "getFile", { file_id: fileId });
           if (info?.file_path) {
             const imgRes = await fetchBinaryIpv4(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.file_path}`);
             if (imgRes.status >= 200 && imgRes.status < 300) {
@@ -365,24 +396,31 @@ app.get("/api/avatar", async (req, res) => {
                   ? "image/webp"
                   : "image/jpeg";
               res.setHeader("Content-Type", rawCt.startsWith("image/") ? rawCt : extCt);
-              res.setHeader("Cache-Control", "public, max-age=600");
+              res.setHeader("Cache-Control", "public, max-age=300");
               return res.send(imgRes.buffer);
             }
           }
+        } catch {}
+      }
+    }
+
+    if (claims.photoUrl && String(claims.photoUrl).startsWith("https://")) {
+      try {
+        const fbRes = await fetchBinaryIpv4(String(claims.photoUrl));
+        if (fbRes.status >= 200 && fbRes.status < 300) {
+          const rawCt = String(fbRes.headers["content-type"] || "");
+          res.setHeader("Content-Type", rawCt.startsWith("image/") ? rawCt : "image/jpeg");
+          res.setHeader("Cache-Control", "public, max-age=300");
+          return res.send(fbRes.buffer);
         }
       } catch {}
     }
 
-    if (claims.photoUrl && String(claims.photoUrl).startsWith("https://")) {
-      const fbRes = await fetchBinaryIpv4(String(claims.photoUrl));
-      if (fbRes.status >= 200 && fbRes.status < 300) {
-        const rawCt = String(fbRes.headers["content-type"] || "");
-        res.setHeader("Content-Type", rawCt.startsWith("image/") ? rawCt : "image/jpeg");
-        res.setHeader("Cache-Control", "public, max-age=600");
-        return res.send(fbRes.buffer);
-      }
-    }
-    return res.status(404).end();
+    const ch = String(claims.fn || "D").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "D";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#147143"/><stop offset="100%" stop-color="#052A21"/></linearGradient></defs><rect width="128" height="128" rx="64" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#F9E01E" font-family="Arial, sans-serif" font-weight="800" font-size="48">${ch}</text></svg>`;
+    res.setHeader("Content-Type", "image/svg+xml");
+    res.setHeader("Cache-Control", "public, max-age=120");
+    return res.send(svg);
   } catch {
     return res.status(404).end();
   }
@@ -390,7 +428,15 @@ app.get("/api/avatar", async (req, res) => {
 
 // ---------- Authenticated Member Endpoints ----------
 app.get("/api/me", requireUserAuth, async (req, res) => {
-  const avatarUrl = buildAvatarUrl(req.profile.tgId, req.auth?.photoUrl || "");
+  if (req.profile.isExpired || req.profile.limitExceeded) {
+    alertLimitEndedForUser({
+      botToken: BOT_TOKEN,
+      userRow: req.userRow,
+      reasonType: req.profile.isExpired ? "expired" : "daily_limit",
+      settings: req.settings
+    }).catch(() => {});
+  }
+  const avatarUrl = buildAvatarUrl(req.profile.tgId, req.auth?.photoUrl || "", req.profile.firstName);
   res.json({
     ok: true,
     profile: {
@@ -437,6 +483,14 @@ app.post("/api/me/usage", requireUserAuth, async (req, res) => {
     if (!rows.length) {
       const fresh = (await pool.query("SELECT * FROM users WHERE tg_id = $1", [profile.tgId])).rows[0];
       const freshProfile = computeUserProfile(fresh || req.userRow, req.settings);
+      if (freshProfile.isExpired || freshProfile.limitExceeded) {
+        alertLimitEndedForUser({
+          botToken: BOT_TOKEN,
+          userRow: fresh || req.userRow,
+          reasonType: freshProfile.isExpired ? "expired" : "daily_limit",
+          settings: req.settings
+        }).catch(() => {});
+      }
       return res.status(403).json({
         ok: false,
         error: freshProfile.limitExceeded ? "limit_exceeded" : "no_access",
@@ -444,7 +498,7 @@ app.post("/api/me/usage", requireUserAuth, async (req, res) => {
       });
     }
 
-    const avatarUrl = buildAvatarUrl(profile.tgId, req.auth?.photoUrl || "");
+    const avatarUrl = buildAvatarUrl(profile.tgId, req.auth?.photoUrl || "", profile.firstName);
     return res.json({
       ok: true,
       profile: {
@@ -829,6 +883,7 @@ app.post("/api/admin/users/grant", requireAdminAuth, async (req, res) => {
       appUrl: APP_URL,
       tgId,
       actorId: req.adminActorId,
+      hours: req.body?.hours,
       days: req.body?.days,
       planType: req.body?.planType || "vip",
       dailyLimit: req.body?.dailyLimit ?? 0,
@@ -846,13 +901,13 @@ app.get("/api/admin/deposit-photo/:fileId", requireAdminAuth, async (req, res) =
     if (!fileId || !BOT_TOKEN) return res.status(404).end();
     const info = await tgCall(BOT_TOKEN, "getFile", { file_id: fileId });
     if (!info?.file_path) return res.status(404).end();
-    const fileRes = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.file_path}`);
-    if (!fileRes.ok) return res.status(502).end();
-    const ct = fileRes.headers.get("content-type") || "image/jpeg";
-    res.setHeader("Content-Type", ct);
+    const fileRes = await fetchBinaryIpv4(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.file_path}`);
+    if (fileRes.status < 200 || fileRes.status >= 300) return res.status(502).end();
+    const rawCt = String(fileRes.headers["content-type"] || "");
+    const extCt = info.file_path.endsWith(".png") ? "image/png" : "image/jpeg";
+    res.setHeader("Content-Type", rawCt.startsWith("image/") ? rawCt : extCt);
     res.setHeader("Cache-Control", "private, max-age=300");
-    const buf = Buffer.from(await fileRes.arrayBuffer());
-    return res.send(buf);
+    return res.send(fileRes.buffer);
   } catch {
     return res.status(404).end();
   }
@@ -865,6 +920,7 @@ app.post("/api/admin/users/:tgId/approve", requireAdminAuth, async (req, res) =>
       appUrl: APP_URL,
       tgId: Number(req.params.tgId),
       actorId: req.adminActorId,
+      hours: req.body?.hours,
       days: req.body?.days,
       planType: req.body?.planType || "vip",
       dailyLimit: req.body?.dailyLimit,
@@ -1239,6 +1295,13 @@ async function boot() {
   }
 
   await setupBotTransport();
+
+  if (dbReady && BOT_TOKEN) {
+    sweepExpiredUsersAndAlert({ botToken: BOT_TOKEN }).catch(() => {});
+    setInterval(() => {
+      sweepExpiredUsersAndAlert({ botToken: BOT_TOKEN }).catch(() => {});
+    }, 60 * 1000);
+  }
 }
 
 boot();

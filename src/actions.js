@@ -12,7 +12,8 @@ import {
 import { renderRichHtml, tgSafeBroadcastSend, tgSafeSend } from "./bot/emoji.js";
 import { escapeHtml, normalizeStrictUid } from "./security.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 async function notifyUserSafe(botToken, tgId, htmlText, extra = {}) {
   if (!botToken || !tgId) return;
@@ -44,28 +45,46 @@ export async function approveUserAction({
   tgId,
   actorId,
   days,
+  hours,
   planType = "vip",
   dailyLimit = null,
   gameUid = null
 }) {
   const settings = await getSettings();
-  const validDays = Math.max(
-    1,
-    Math.min(
-      3650,
-      Number(days) ||
-        (planType === "free_trial"
-          ? settings.free_trial_days
-          : settings.default_approval_days) ||
-        30
-    )
-  );
-  const now = Date.now();
-  const expiresAt = now + validDays * DAY_MS;
-  const status = planType === "free_trial" ? "trial" : "approved";
+  const existing = await upsertUser({ tgId });
   const cleanUid = gameUid ? normalizeStrictUid(gameUid) : null;
+  if (gameUid && !cleanUid) {
+    throw new Error("uid_must_be_exact_6_digits");
+  }
+  const effectiveUid = cleanUid || normalizeStrictUid(existing.game_uid || "");
+  if (!effectiveUid) {
+    throw new Error("user_has_no_valid_6_digit_uid");
+  }
 
-  await upsertUser({ tgId });
+  let durationMs;
+  let durationLabel;
+  if (hours != null && Number(hours) > 0) {
+    const validHours = Math.max(1, Math.min(87600, Number(hours)));
+    durationMs = validHours * HOUR_MS;
+    durationLabel = validHours < 48 ? `${validHours} Hours` : `${Math.round(validHours / 24)} Days`;
+  } else if (days != null && Number(days) > 0) {
+    const validDays = Math.max(1, Math.min(3650, Number(days)));
+    durationMs = validDays * DAY_MS;
+    durationLabel = validDays === 1 ? "24 Hours" : `${validDays} Days`;
+  } else if (planType === "free_trial") {
+    const trialDays = Math.max(1, Math.min(365, Number(settings.free_trial_days) || 30));
+    durationMs = trialDays * DAY_MS;
+    durationLabel = `${trialDays} Days`;
+  } else {
+    const defaultHours = Math.max(1, Math.min(87600, Number(settings.default_approval_hours) || 24));
+    durationMs = defaultHours * HOUR_MS;
+    durationLabel = defaultHours < 48 ? `${defaultHours} Hours` : `${Math.round(defaultHours / 24)} Days`;
+  }
+
+  const now = Date.now();
+  const expiresAt = now + durationMs;
+  const status = planType === "free_trial" ? "trial" : "approved";
+
   const { rows } = await pool.query(
     `UPDATE users SET
       approved = TRUE,
@@ -73,9 +92,10 @@ export async function approveUserAction({
       status = $2,
       plan_type = $3,
       daily_limit = COALESCE($4, daily_limit),
-      game_uid = COALESCE($5, game_uid),
+      game_uid = $5,
       approved_at = $6,
       expires_at = $7,
+      limit_alerted_at = NULL,
       reset_reason = '',
       ban_reason = '',
       freeze_reason = '',
@@ -87,7 +107,7 @@ export async function approveUserAction({
       status,
       planType,
       dailyLimit != null ? Number(dailyLimit) : null,
-      cleanUid,
+      effectiveUid,
       now,
       expiresAt
     ]
@@ -100,23 +120,24 @@ export async function approveUserAction({
   );
 
   await recordAudit(actorId, planType === "free_trial" ? "grant_trial" : "approve_vip", tgId, {
-    days: validDays,
+    durationLabel,
     planType,
-    dailyLimit
+    dailyLimit,
+    gameUid: effectiveUid
   });
 
   const user = rows[0];
   const profile = computeUserProfile(user, settings);
-  const label = planType === "free_trial" ? "1-MONTH FREE TRIAL" : "VIP ACCESS";
+  const label = planType === "free_trial" ? "FREE TRIAL" : "VIP ACCESS";
   const limitLabel = profile.isUnlimited ? "∞ UNLIMITED" : `${profile.dailyLimit} Signals/Day`;
   const msg = renderRichHtml(
     `{{em:crown}} <b>${escapeHtml(settings.brand_name)} — ${label} ACTIVATED</b> {{em:diamond}}\n` +
       `━━━━━━━━━━━━━━━━━━━━━\n` +
-      `{{em:green}} <b>Tier Status:</b> ACTIVE (${validDays} Days)\n` +
-      `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(user.game_uid || "LINKED")}</code>\n` +
+      `{{em:green}} <b>Tier Status:</b> ACTIVE (${escapeHtml(durationLabel)})\n` +
+      `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(effectiveUid)}</code>\n` +
       `{{em:infinity}} <b>Signals Quota:</b> <b>${limitLabel}</b>\n` +
-      `{{em:clock}} <b>Valid Through:</b> ${new Date(expiresAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}\n\n` +
-      `{{em:brain}} <i>1,080-Check Matrix &amp; Zigzag Defense Shield armed.</i>\n` +
+      `{{em:clock}} <b>Valid Until:</b> ${new Date(expiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n\n` +
+      `{{em:brain}} <i>1,080-Check Matrix &amp; Anti-Zigzag Defense Shield armed.</i>\n` +
       `{{em:rocket}} Tap below to enter the Predictor App:`,
     settings
   );
@@ -151,6 +172,7 @@ export async function extendUserDaysAction({
       status = CASE WHEN plan_type = 'free_trial' THEN 'trial' ELSE 'approved' END,
       approved_at = COALESCE(approved_at, $2),
       expires_at = $3,
+      limit_alerted_at = NULL,
       updated_at = $2
     WHERE tg_id = $1 RETURNING *`,
     [Number(tgId), now, nextExp]
@@ -239,7 +261,7 @@ export async function banUserAction({ botToken, tgId, actorId, reason = "" }) {
   const now = Date.now();
   const cleanReason = reason || "Policy violation or suspicious activity";
   const { rows } = await pool.query(
-    `UPDATE users SET approved = FALSE, step = 'banned', status = 'banned', ban_reason = $2, updated_at = $3
+    `UPDATE users SET approved = FALSE, step = 'banned', status = 'banned', ban_reason = $2, limit_alerted_at = NULL, updated_at = $3
      WHERE tg_id = $1 RETURNING *`,
     [Number(tgId), cleanReason, now]
   );
@@ -304,6 +326,7 @@ export async function resetUserAction({ botToken, tgId, actorId, reason = "", is
       game_uid = NULL,
       approved_at = NULL,
       expires_at = NULL,
+      limit_alerted_at = NULL,
       used_today = 0,
       reset_reason = $4,
       freeze_reason = '',
@@ -397,6 +420,7 @@ export async function setUserConfigAction({ tgId, actorId, dailyLimit, planType,
       daily_limit = COALESCE($2, daily_limit),
       plan_type = COALESCE($3, plan_type),
       expires_at = COALESCE($4, expires_at),
+      limit_alerted_at = NULL,
       updated_at = $5
      WHERE tg_id = $1 RETURNING *`,
     [
@@ -410,6 +434,114 @@ export async function setUserConfigAction({ tgId, actorId, dailyLimit, planType,
   if (!rows.length) throw new Error("User not found");
   await recordAudit(actorId, "update_user_limits", tgId, { dailyLimit, planType, expiresAt });
   return computeUserProfile(rows[0], settings);
+}
+
+export async function alertLimitEndedForUser({ botToken, userRow, reasonType = "expired", settings = null }) {
+  if (!botToken || !userRow?.tg_id) return false;
+  const now = Date.now();
+  const cfg = settings || (await getSettings());
+
+  // Atomic lock prevents duplicate admin alerts for the same approval window
+  const claim = await pool.query(
+    `UPDATE users
+     SET limit_alerted_at = $2, updated_at = $2
+     WHERE tg_id = $1
+       AND approved = TRUE
+       AND status NOT IN ('banned', 'frozen', 'reset', 'unregistered')
+       AND (limit_alerted_at IS NULL OR limit_alerted_at < COALESCE(approved_at, 0))
+     RETURNING *`,
+    [Number(userRow.tg_id), now]
+  );
+  if (!claim.rows.length) return false;
+
+  const u = claim.rows[0];
+  const defaultHours = Number(cfg.default_approval_hours || 24);
+  const reasonLabel =
+    reasonType === "daily_limit"
+      ? `Daily Signals Limit Reached (${u.used_today}/${u.daily_limit ?? cfg.default_vip_limit})`
+      : `${defaultHours}h VIP Validity Expired`;
+
+  const adminText = renderRichHtml(
+    `{{em:siren}} <b>USER ACCESS LIMIT ENDED</b> {{em:clock}}\n` +
+      `━━━━━━━━━━━━━━━━━━━━━\n` +
+      `{{em:user}} <b>Member:</b> ${escapeHtml(u.first_name || "Player")}${u.username ? ` (@${escapeHtml(u.username)})` : ""}\n` +
+      `{{em:id}} <b>TG ID:</b> <code>${u.tg_id}</code>\n` +
+      `{{em:game}} <b>${escapeHtml(cfg.platform_name)} UID:</b> <code>${escapeHtml(u.game_uid || "NONE")}</code>\n` +
+      `{{em:warn}} <b>Reason:</b> ${escapeHtml(reasonLabel)}\n\n` +
+      `Choose an action below:`,
+    cfg
+  );
+
+  const markup = {
+    inline_keyboard: [
+      [
+        { text: `✅ Approve (${defaultHours}h VIP)`, callback_data: `appr_${u.tg_id}_0` },
+        { text: `🎁 Grant Trial (${cfg.free_trial_days}d)`, callback_data: `trial_${u.tg_id}_0` }
+      ],
+      [
+        { text: "🔄 Reset User", callback_data: `reset_${u.tg_id}` },
+        { text: "🚫 Ban User", callback_data: `ban_${u.tg_id}` }
+      ]
+    ]
+  };
+
+  const admins = Array.isArray(cfg.admin_tg_ids) ? cfg.admin_tg_ids : [OWNER_TG_ID];
+  for (const admId of admins) {
+    await notifyUserSafe(botToken, admId, adminText, { reply_markup: markup });
+  }
+
+  await notifyUserSafe(
+    botToken,
+    u.tg_id,
+    renderRichHtml(
+      `{{em:clock}} <b>${escapeHtml(cfg.brand_name)} — ACCESS WINDOW ENDED</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Your <b>${escapeHtml(reasonLabel)}</b>.\n\n` +
+        `{{em:money}} Deposit minimum <b>₹${cfg.min_deposit}</b> on <b>${escapeHtml(cfg.platform_name)}</b> and send your screenshot here to renew, or await Admin review.`,
+      cfg
+    ),
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: `🌐 Open ${cfg.platform_name}`, url: cfg.register_url }]]
+      }
+    }
+  );
+  return true;
+}
+
+export async function sweepExpiredUsersAndAlert({ botToken }) {
+  if (!botToken) return 0;
+  const settings = await getSettings();
+  const now = Date.now();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const defLimit = Number(settings.default_vip_limit ?? 0);
+
+  const { rows } = await pool.query(
+    `SELECT * FROM users
+     WHERE approved = TRUE
+       AND status NOT IN ('banned', 'frozen', 'reset', 'unregistered')
+       AND (limit_alerted_at IS NULL OR limit_alerted_at < COALESCE(approved_at, 0))
+       AND (
+         (expires_at IS NOT NULL AND expires_at <= $1)
+         OR (
+           COALESCE(daily_limit, $2) > 0
+           AND usage_date = $3
+           AND used_today >= COALESCE(daily_limit, $2)
+         )
+       )
+     LIMIT 25`,
+    [now, defLimit, todayStr]
+  );
+
+  let sent = 0;
+  for (const u of rows) {
+    const expired = Boolean(u.expires_at && Number(u.expires_at) <= now);
+    const reasonType = expired ? "expired" : "daily_limit";
+    if (await alertLimitEndedForUser({ botToken, userRow: u, reasonType, settings })) {
+      sent++;
+    }
+  }
+  return sent;
 }
 
 export async function countBroadcastAudiences() {

@@ -46,8 +46,9 @@ const DEFAULT_SETTINGS = {
   invite_code: "JFE2HCN",
   channel_link: process.env.CHANNEL_LINK || "https://t.me/+b8y6tXwW4PRiYTBl",
   channel_id: process.env.CHANNEL_ID || "",
-  min_deposit: 300,
-  default_approval_days: 30,
+  min_deposit: 100,
+  default_approval_days: 1,
+  default_approval_hours: 24,
   free_trial_days: 30,
   default_vip_limit: 0,
   auto_trial_enabled: false,
@@ -80,6 +81,7 @@ export async function initDb() {
       approved BOOLEAN NOT NULL DEFAULT FALSE,
       approved_at BIGINT,
       expires_at BIGINT,
+      limit_alerted_at BIGINT,
       reset_reason TEXT,
       ban_reason TEXT,
       freeze_reason TEXT,
@@ -117,10 +119,11 @@ export async function initDb() {
       invite_code TEXT NOT NULL,
       channel_link TEXT NOT NULL,
       channel_id TEXT NOT NULL DEFAULT '',
-      min_deposit INTEGER NOT NULL DEFAULT 300,
-      default_approval_days INTEGER NOT NULL DEFAULT 30,
+      min_deposit INTEGER NOT NULL DEFAULT 100,
+      default_approval_days INTEGER NOT NULL DEFAULT 1,
+      default_approval_hours INTEGER NOT NULL DEFAULT 24,
       free_trial_days INTEGER NOT NULL DEFAULT 30,
-      default_vip_limit INTEGER NOT NULL DEFAULT 999,
+      default_vip_limit INTEGER NOT NULL DEFAULT 0,
       auto_trial_enabled BOOLEAN NOT NULL DEFAULT FALSE,
       premium_emojis_enabled BOOLEAN NOT NULL DEFAULT TRUE,
       custom_emoji_map JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -161,18 +164,25 @@ export async function initDb() {
 
   const now = Date.now();
   await pool.query(
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS limit_alerted_at BIGINT`
+  ).catch(() => {});
+  await pool.query(
+    `ALTER TABLE settings ADD COLUMN IF NOT EXISTS default_approval_hours INTEGER NOT NULL DEFAULT 24`
+  ).catch(() => {});
+
+  await pool.query(
     `INSERT INTO settings (
       id, brand_name, platform_name, register_url, invite_code, channel_link, channel_id,
-      min_deposit, default_approval_days, free_trial_days, default_vip_limit,
+      min_deposit, default_approval_days, default_approval_hours, free_trial_days, default_vip_limit,
       auto_trial_enabled, premium_emojis_enabled, custom_emoji_map,
       announcement_active, announcement_title, announcement_message,
       game_url, popup_enabled, sound_enabled, admin_tg_ids, updated_at
     ) VALUES (
       1, $1, $2, $3, $4, $5, $6,
-      $7, $8, $9, $10,
-      $11, $12, $13::jsonb,
-      $14, $15, $16,
-      $17, $18, $19, $20::jsonb, $21
+      $7, $8, $9, $10, $11,
+      $12, $13, $14::jsonb,
+      $15, $16, $17,
+      $18, $19, $20, $21::jsonb, $22
     )
     ON CONFLICT (id) DO NOTHING`,
     [
@@ -184,6 +194,7 @@ export async function initDb() {
       DEFAULT_SETTINGS.channel_id,
       DEFAULT_SETTINGS.min_deposit,
       DEFAULT_SETTINGS.default_approval_days,
+      DEFAULT_SETTINGS.default_approval_hours,
       DEFAULT_SETTINGS.free_trial_days,
       DEFAULT_SETTINGS.default_vip_limit,
       DEFAULT_SETTINGS.auto_trial_enabled,
@@ -200,9 +211,12 @@ export async function initDb() {
     ]
   );
 
-  // Switch legacy 999 default cap to Unlimited Signals (0) cleanly
+  // Cleanly normalize legacy defaults (999 cap -> 0 unlimited; 300 min_deposit -> 100)
   await pool.query(
     `UPDATE settings SET default_vip_limit = 0 WHERE id = 1 AND default_vip_limit = 999`
+  );
+  await pool.query(
+    `UPDATE settings SET min_deposit = 100, default_approval_days = 1, default_approval_hours = 24 WHERE id = 1 AND min_deposit = 300 AND default_approval_days = 30`
   );
   await pool.query(
     `ALTER TABLE settings ALTER COLUMN default_vip_limit SET DEFAULT 0`
@@ -235,6 +249,9 @@ export async function updateSettings(patch) {
     default_approval_days: Number.isFinite(Number(patch.default_approval_days))
       ? Math.max(1, Math.min(3650, Math.trunc(Number(patch.default_approval_days))))
       : cur.default_approval_days,
+    default_approval_hours: Number.isFinite(Number(patch.default_approval_hours))
+      ? Math.max(1, Math.min(87600, Math.trunc(Number(patch.default_approval_hours))))
+      : (cur.default_approval_hours ?? 24),
     free_trial_days: Number.isFinite(Number(patch.free_trial_days))
       ? Math.max(1, Math.min(365, Math.trunc(Number(patch.free_trial_days))))
       : cur.free_trial_days,
@@ -273,11 +290,11 @@ export async function updateSettings(patch) {
     `UPDATE settings SET
       brand_name = $1, platform_name = $2, register_url = $3, invite_code = $4,
       channel_link = $5, channel_id = $6, min_deposit = $7, default_approval_days = $8,
-      free_trial_days = $9, default_vip_limit = $10, auto_trial_enabled = $11,
-      premium_emojis_enabled = $12, custom_emoji_map = $13::jsonb,
-      announcement_active = $14, announcement_title = $15, announcement_message = $16,
-      game_url = $17, popup_enabled = $18, sound_enabled = $19,
-      admin_tg_ids = $20::jsonb, updated_at = $21
+      default_approval_hours = $9, free_trial_days = $10, default_vip_limit = $11, auto_trial_enabled = $12,
+      premium_emojis_enabled = $13, custom_emoji_map = $14::jsonb,
+      announcement_active = $15, announcement_title = $16, announcement_message = $17,
+      game_url = $18, popup_enabled = $19, sound_enabled = $20,
+      admin_tg_ids = $21::jsonb, updated_at = $22
     WHERE id = 1 RETURNING *`,
     [
       next.brand_name,
@@ -288,6 +305,7 @@ export async function updateSettings(patch) {
       next.channel_id,
       next.min_deposit,
       next.default_approval_days,
+      next.default_approval_hours,
       next.free_trial_days,
       next.default_vip_limit,
       next.auto_trial_enabled,
@@ -349,15 +367,25 @@ export function computeUserProfile(user, settings) {
   const isUnlimited = !Number.isFinite(rawLimit) || rawLimit <= 0;
   const dailyLimit = isUnlimited ? null : rawLimit;
   const expiresAt = user.expires_at ? Number(user.expires_at) : null;
+  const hasValidUid = /^\d{6}$/.test(String(user.game_uid || ""));
   const isBanned = user.status === "banned" || user.step === "banned";
   const isFrozen = user.status === "frozen" || user.step === "frozen";
   const isExpired = Boolean(user.approved && expiresAt && expiresAt <= now);
   const hasActiveAccess = Boolean(
-    user.approved && !isBanned && !isFrozen && !isExpired && (!expiresAt || expiresAt > now)
+    user.approved && hasValidUid && !isBanned && !isFrozen && !isExpired && (!expiresAt || expiresAt > now)
   );
+  const msLeft = expiresAt ? Math.max(0, expiresAt - now) : 0;
+  const hoursLeft = expiresAt ? Math.max(0, Math.ceil(msLeft / (60 * 60 * 1000))) : 0;
   const daysLeft = expiresAt
-    ? Math.max(0, Math.ceil((expiresAt - now) / (24 * 60 * 60 * 1000)))
+    ? Math.max(0, Math.ceil(msLeft / (24 * 60 * 60 * 1000)))
     : 0;
+  const validityLabel = !expiresAt
+    ? "—"
+    : msLeft <= 0
+      ? "Expired"
+      : hoursLeft <= 48
+        ? `${hoursLeft}h`
+        : `${daysLeft}d`;
   const limitExceeded = !isUnlimited && hasActiveAccess && usedToday >= dailyLimit;
 
   return {
@@ -368,7 +396,8 @@ export function computeUserProfile(user, settings) {
     step: user.step,
     status: isExpired ? "expired" : user.status,
     channelVerified: Boolean(user.channel_verified),
-    gameUid: user.game_uid || null,
+    gameUid: hasValidUid ? String(user.game_uid) : null,
+    hasValidUid,
     planType: user.plan_type || "free_trial",
     isUnlimited,
     dailyLimit,
@@ -381,6 +410,8 @@ export function computeUserProfile(user, settings) {
     isFrozen,
     isExpired,
     daysLeft,
+    hoursLeft,
+    validityLabel,
     approvedAt: user.approved_at ? Number(user.approved_at) : null,
     expiresAt,
     resetReason: user.reset_reason || "",

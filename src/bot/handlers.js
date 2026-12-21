@@ -88,7 +88,7 @@ async function sendAdminConsole({ botToken, chatId, userId, adminUrl, settings }
         `{{em:clock}} Pending Requests: <b>${st.pending}</b>\n` +
         `{{em:freeze}} Frozen: <b>${st.frozen}</b> | {{em:ban}} Banned: <b>${st.banned}</b>\n\n` +
         `<b>Quick Commands:</b>\n` +
-        `<code>/approve &lt;tgId&gt; [days]</code> · <code>/trial &lt;tgId&gt; [days]</code>\n` +
+        `<code>/approve &lt;tgId&gt; [24h|7d]</code> · <code>/trial &lt;tgId&gt; [days]</code>\n` +
         `<code>/freeze &lt;tgId&gt; [reason]</code> · <code>/unfreeze &lt;tgId&gt;</code>\n` +
         `<code>/ban &lt;tgId&gt; [reason]</code> · <code>/unban &lt;tgId&gt;</code>\n` +
         `<code>/resetuser &lt;tgId&gt;</code> · <code>/unbind &lt;tgId&gt;</code>\n` +
@@ -300,7 +300,7 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
           `━━━━━━━━━━━━━━━━━━━━━\n` +
           `{{em:green}} <b>Membership:</b> ${profile.planType === "free_trial" ? "1-Month Free Trial" : "VIP Member"}\n` +
           `{{em:game}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(profile.gameUid || "LINKED")}</code>\n` +
-          `{{em:clock}} <b>Validity Left:</b> ${profile.daysLeft} Days\n` +
+          `{{em:clock}} <b>Validity Left:</b> ${escapeHtml(profile.validityLabel)}\n` +
           `{{em:infinity}} <b>Signals Quota:</b> <b>${limitLabel}</b>\n\n` +
           `{{em:brain}} <i>1,080-Check Matrix &amp; Anti-Zigzag Defense Shield online.</i>\n` +
           `{{em:rocket}} Tap below to launch your private ${escapeHtml(settings.platform_name)} predictor:`,
@@ -335,7 +335,7 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
 
   // Resume user at their current sequential step if already past channel join
   if (userRow.channel_verified) {
-    if (!userRow.game_uid) {
+    if (!profile.hasValidUid) {
       await tgSafeSend(botToken, "sendMessage", {
         chat_id: chatId,
         text: renderRichHtml(
@@ -374,7 +374,7 @@ async function sendStartOrVipCard({ botToken, appUrl, chatId, userRow, settings 
           `{{em:link}} <b>Bound UID:</b> <code>${escapeHtml(userRow.game_uid)}</code> (${escapeHtml(settings.platform_name)})\n` +
           `{{em:clock}} <b>Account Status:</b> <code>${escapeHtml(String(userRow.status || "pending").toUpperCase())}</code>\n\n` +
           `{{em:money}} Upload a clear deposit screenshot (<b>Min ₹${settings.min_deposit}</b>) directly in this chat.\n` +
-          `{{em:infinity}} Admin verification unlocks <b>Unlimited Signals</b> (${settings.default_approval_days}d VIP / ${settings.free_trial_days}d Trial).`,
+          `{{em:infinity}} Admin verification unlocks <b>Unlimited Signals</b> (${settings.default_approval_hours || 24}h VIP / ${settings.free_trial_days}d Trial).`,
         settings
       ),
       parse_mode: "HTML",
@@ -422,7 +422,7 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
     return;
   }
 
-  let effectiveUid = userRow.game_uid;
+  let effectiveUid = normalizeStrictUid(userRow.game_uid || "");
   const trimmedCap = (caption || "").trim();
   if (/^\d{6}$/.test(trimmedCap)) {
     const dup = await pool.query(
@@ -430,6 +430,18 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
       [trimmedCap, Number(userRow.tg_id)]
     );
     if (!dup.rows.length) effectiveUid = trimmedCap;
+  }
+
+  if (!effectiveUid) {
+    await tgSafeSend(botToken, "sendMessage", {
+      chat_id: chatId,
+      text: renderRichHtml(
+        `{{em:warn}} <b>Bind Your Exact 6-Digit UID First!</b>\nSend your 6-digit <b>${escapeHtml(settings.platform_name)}</b> UID first (example: <code>/uid 849201</code>) or put your 6-digit UID in the screenshot caption.`,
+        settings
+      ),
+      parse_mode: "HTML"
+    });
+    return;
   }
 
   const now = Date.now();
@@ -476,7 +488,7 @@ async function handleDepositSubmission({ botToken, settings, userRow, fileId, me
   const adminMarkup = {
     inline_keyboard: [
       [
-        { text: `✅ Approve (${settings.default_approval_days}d VIP)`, callback_data: `appr_${userRow.tg_id}_${dep.id}` },
+        { text: `✅ Approve (${settings.default_approval_hours || 24}h VIP)`, callback_data: `appr_${userRow.tg_id}_${dep.id}` },
         { text: `🎁 Free Trial (${settings.free_trial_days}d)`, callback_data: `trial_${userRow.tg_id}_${dep.id}` }
       ],
       [
@@ -680,17 +692,22 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
       }
 
       if (cmd === "/approve" && args[0]) {
+        const argDur = (args[1] || "").trim().toLowerCase();
+        const isHours = argDur.endsWith("h");
+        const isDays = argDur.endsWith("d");
+        const numVal = Number(argDur.replace(/[hd]$/, ""));
         const prof = await approveUserAction({
           botToken,
           appUrl,
           tgId: Number(args[0]),
           actorId: from.id,
-          days: args[1] ? Number(args[1]) : settings.default_approval_days,
+          hours: isHours && numVal > 0 ? numVal : undefined,
+          days: !isHours && numVal > 0 ? numVal : isDays && numVal > 0 ? numVal : undefined,
           planType: "vip"
         });
         await tgSafeSend(botToken, "sendMessage", {
           chat_id: chatId,
-          text: `✅ Approved <code>${prof.tgId}</code> for ${prof.daysLeft} days (VIP).`,
+          text: `✅ Approved <code>${prof.tgId}</code> for ${escapeHtml(prof.validityLabel)} (VIP).`,
           parse_mode: "HTML"
         });
         return;
@@ -825,7 +842,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
             `{{em:id}} <b>TG ID:</b> <code>${p.tgId}</code>\n` +
             `{{em:link}} <b>${escapeHtml(settings.platform_name)} UID:</b> <code>${escapeHtml(p.gameUid || "NOT BOUND")}</code>\n` +
             `{{em:chart}} <b>Status:</b> <code>${escapeHtml(p.status.toUpperCase())}</code>\n` +
-            `{{em:clock}} <b>Days Left:</b> ${p.daysLeft}d\n` +
+            `{{em:clock}} <b>Validity:</b> ${escapeHtml(p.validityLabel)}\n` +
             `{{em:infinity}} <b>Signals Quota:</b> <b>${limitTxt}</b>\n` +
             `{{em:spark}} <b>Signals Today:</b> ${p.usedToday}`,
           settings
@@ -930,7 +947,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
             `━━━━━━━━━━━━━━━━━━━━━\n` +
             `{{em:step3}} <b>STEP 3 OF 3 — DEPOSIT PROOF</b> {{em:money}}\n\n` +
             `Complete a minimum deposit of <b>₹${settings.min_deposit}</b> on <b>${escapeHtml(settings.platform_name)}</b> and drop your payment screenshot directly here.\n\n` +
-            `{{em:infinity}} Admin verification activates <b>∞ Unlimited Signals</b> (${settings.default_approval_days}d VIP / ${settings.free_trial_days}d Free Trial).`,
+            `{{em:infinity}} Admin verification activates <b>∞ Unlimited Signals</b> (${settings.default_approval_hours || 24}h VIP / ${settings.free_trial_days}d Free Trial).`,
           settings
         ),
         parse_mode: "HTML",
@@ -1026,7 +1043,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         text: renderRichHtml(
           `{{em:user}} <b>STATUS:</b> <code>${escapeHtml(p.status.toUpperCase())}</code> {{em:diamond}}\n` +
             `{{em:link}} <b>UID:</b> <code>${escapeHtml(p.gameUid || "NONE")}</code>\n` +
-            `{{em:clock}} <b>Validity:</b> ${p.daysLeft}d | {{em:infinity}} <b>Signals:</b> <b>${limitTxt}</b>`,
+            `{{em:clock}} <b>Validity:</b> ${escapeHtml(p.validityLabel)} | {{em:infinity}} <b>Signals:</b> <b>${limitTxt}</b>`,
           settings
         ),
         parse_mode: "HTML"
@@ -1212,7 +1229,7 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
         const kb = {
           inline_keyboard: [
             [
-              { text: `✅ Approve (${settings.default_approval_days}d)`, callback_data: `appr_${dep.tg_id}_${dep.id}` },
+              { text: `✅ Approve (${settings.default_approval_hours || 24}h)`, callback_data: `appr_${dep.tg_id}_${dep.id}` },
               { text: `🎁 1M Free Trial`, callback_data: `trial_${dep.tg_id}_${dep.id}` }
             ],
             [
@@ -1253,33 +1270,38 @@ export async function handleTelegramUpdate({ update, botToken, appUrl, adminUrl 
     const extraId = parts[2] ? Number(parts[2]) : null;
     if (!Number.isFinite(targetId)) return;
 
-    if (act === "appr") {
-      const p = await approveUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId, planType: "vip" });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Approved ${targetId} (${p.daysLeft}d VIP).` });
-    } else if (act === "trial") {
-      const p = await approveUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId, planType: "free_trial" });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🎁 Granted ${p.daysLeft}d Free Trial to ${targetId}.` });
-    } else if (act === "reject") {
-      await rejectDepositAction({ botToken, tgId: targetId, depositId: extraId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `❌ Rejected proof for ${targetId}.` });
-    } else if (act === "freeze") {
-      await freezeUserAction({ botToken, tgId: targetId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `❄️ Frozen ${targetId}.` });
-    } else if (act === "unfreeze") {
-      await unfreezeUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unfrozen ${targetId}.` });
-    } else if (act === "reset") {
-      await resetUserAction({ botToken, tgId: targetId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔄 Reset ${targetId}.` });
-    } else if (act === "unbind") {
-      await unbindUidAction({ botToken, tgId: targetId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔓 Unbound UID for ${targetId}.` });
-    } else if (act === "ban") {
-      await banUserAction({ botToken, tgId: targetId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🚫 Banned ${targetId}.` });
-    } else if (act === "unban") {
-      await unbanUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId });
-      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unbanned ${targetId}.` });
+    try {
+      if (act === "appr") {
+        const p = await approveUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId, planType: "vip" });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Approved ${targetId} (${p.validityLabel} VIP).` });
+      } else if (act === "trial") {
+        const p = await approveUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId, planType: "free_trial" });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🎁 Granted ${p.daysLeft}d Free Trial to ${targetId}.` });
+      } else if (act === "reject") {
+        await rejectDepositAction({ botToken, tgId: targetId, depositId: extraId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `❌ Rejected proof for ${targetId}.` });
+      } else if (act === "freeze") {
+        await freezeUserAction({ botToken, tgId: targetId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `❄️ Frozen ${targetId}.` });
+      } else if (act === "unfreeze") {
+        await unfreezeUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unfrozen ${targetId}.` });
+      } else if (act === "reset") {
+        await resetUserAction({ botToken, tgId: targetId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔄 Reset ${targetId}.` });
+      } else if (act === "unbind") {
+        await unbindUidAction({ botToken, tgId: targetId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🔓 Unbound UID for ${targetId}.` });
+      } else if (act === "ban") {
+        await banUserAction({ botToken, tgId: targetId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `🚫 Banned ${targetId}.` });
+      } else if (act === "unban") {
+        await unbanUserAction({ botToken, appUrl, tgId: targetId, actorId: fromId });
+        await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `✅ Unbanned ${targetId}.` });
+      }
+    } catch (cbErr) {
+      await tgSafeSend(botToken, "sendMessage", { chat_id: chatId, text: `⚠️ Action failed: ${cbErr?.message || "error"}` }).catch(() => {});
+      return;
     }
 
     if (messageId) {

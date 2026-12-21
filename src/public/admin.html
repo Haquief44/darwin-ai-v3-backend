@@ -278,11 +278,11 @@
             </select>
           </div>
           <div class="field">
-            <label>Validity Days</label>
-            <input type="number" id="grantDays" value="30" min="1" max="3650" />
+            <label>Validity Days (VIP 1=24h)</label>
+            <input type="number" id="grantDays" value="1" min="1" max="3650" />
           </div>
           <div class="field">
-            <label>6-Digit UID (Optional)</label>
+            <label>6-Digit UID (Required)</label>
             <input type="text" id="grantUid" maxlength="6" placeholder="Exact 6 digits" />
           </div>
         </div>
@@ -535,8 +535,8 @@
           ? el("div", { className: "actions" }, [
               el("button", {
                 className: "btn btn-green",
-                textContent: "Approve VIP",
-                onClick: () => runAction("/api/admin/deposits/" + dep.id + "/approve", { planType: "vip" }, "Approved VIP")
+                textContent: "Approve VIP (24h)",
+                onClick: () => runAction("/api/admin/deposits/" + dep.id + "/approve", { planType: "vip" }, "Approved VIP (24h)")
               }),
               el("button", {
                 className: "btn btn-blue",
@@ -547,7 +547,7 @@
                 className: "btn btn-red",
                 textContent: "Reject",
                 onClick: async () => {
-                  const reason = await openPromptModal({ title: "Reject Deposit Proof", desc: "Enter reason shown to user:", defaultVal: "Unclear screenshot or below ₹300" });
+                  const reason = await openPromptModal({ title: "Reject Deposit Proof", desc: "Enter reason shown to user:", defaultVal: "Unclear screenshot or below ₹100" });
                   if (reason !== null) runAction("/api/admin/deposits/" + dep.id + "/reject", { reason }, "Rejected proof");
                 }
               }),
@@ -584,10 +584,10 @@
         const actions = el("div", { className: "actions" }, [
           el("button", {
             className: "btn btn-green",
-            textContent: "Approve VIP",
+            textContent: "Approve VIP (24h)",
             onClick: async () => {
-              const days = await openPromptModal({ title: "Approve VIP Validity", desc: "Enter validity days for " + u.firstName + ":", defaultVal: String(state.overview?.settings?.default_approval_days || 30), type: "number" });
-              if (days !== null) runAction("/api/admin/users/" + u.tgId + "/approve", { days: Number(days), planType: "vip" }, "Approved VIP");
+              const hrs = await openPromptModal({ title: "Approve VIP Validity (Hours)", desc: "Enter validity hours for " + u.firstName + " (default 24h):", defaultVal: String(state.overview?.settings?.default_approval_hours || 24), type: "number" });
+              if (hrs !== null) runAction("/api/admin/users/" + u.tgId + "/approve", { hours: Number(hrs), planType: "vip" }, "Approved VIP (" + hrs + "h)");
             }
           }),
           el("button", {
@@ -641,7 +641,7 @@
             el("span", { className: "pill st-" + u.status, textContent: u.status })
           ]),
           el("div", { className: "muted mono", textContent: "TG: " + u.tgId + " · UID: " + (u.gameUid || "Unbound") }),
-          el("div", { className: "muted", textContent: "Plan: " + u.planType + " · Left: " + u.daysLeft + "d (" + expDate + ") · Signals: " + u.usedToday + " / " + (u.isUnlimited ? "∞ UNLIMITED" : u.dailyLimit) }),
+          el("div", { className: "muted", textContent: "Plan: " + u.planType + " · Left: " + (u.validityLabel || (u.daysLeft + "d")) + " (" + expDate + ") · Signals: " + u.usedToday + " / " + (u.isUnlimited ? "∞ UNLIMITED" : u.dailyLimit) }),
           actions
         ]));
       }
@@ -658,7 +658,8 @@
         ["channel_link", "Official Channel Invite Link", "text"],
         ["channel_id", "Channel Chat ID (-100...)", "text"],
         ["min_deposit", "Minimum Deposit (INR)", "number"],
-        ["default_approval_days", "Default VIP Days", "number"],
+        ["default_approval_hours", "Default VIP Hours (24 = 24h)", "number"],
+        ["default_approval_days", "Fallback VIP Days", "number"],
         ["free_trial_days", "Free Trial Days", "number"],
         ["default_vip_limit", "Default Daily Limit (0 = Unlimited)", "number"],
         ["admin_tg_ids_csv", "Authorized Admin TG IDs (comma-separated)", "text"]
@@ -747,9 +748,12 @@
     document.getElementById("grantSubmitBtn").onclick = async () => {
       const target = document.getElementById("grantTarget").value.trim();
       const planType = document.getElementById("grantPlan").value;
-      const days = Number(document.getElementById("grantDays").value || 30);
+      const dur = Number(document.getElementById("grantDays").value || 1);
       const gameUid = document.getElementById("grantUid").value.trim();
-      await runAction("/api/admin/users/grant", { target, planType, days, dailyLimit: 0, gameUid: gameUid || undefined }, "Access granted!");
+      const body = planType === "vip"
+        ? { target, planType, hours: dur === 1 ? 24 : dur * 24, dailyLimit: 0, gameUid: gameUid || undefined }
+        : { target, planType, days: dur, dailyLimit: 0, gameUid: gameUid || undefined };
+      await runAction("/api/admin/users/grant", body, "Access granted!");
     };
 
     document.getElementById("loginBtn").onclick = async () => {
@@ -779,6 +783,7 @@
           channel_link: document.getElementById("set_channel_link").value.trim(),
           channel_id: document.getElementById("set_channel_id").value.trim(),
           min_deposit: Number(document.getElementById("set_min_deposit").value),
+          default_approval_hours: Number(document.getElementById("set_default_approval_hours").value),
           default_approval_days: Number(document.getElementById("set_default_approval_days").value),
           free_trial_days: Number(document.getElementById("set_free_trial_days").value),
           default_vip_limit: Number(document.getElementById("set_default_vip_limit").value),
